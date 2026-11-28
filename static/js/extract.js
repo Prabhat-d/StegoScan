@@ -1,10 +1,20 @@
 /* Payload extraction & decryption response handler */
 
+let _extractTypingTimer = null;
+
+function cancelExtractTyping() {
+  if (_extractTypingTimer) {
+    clearTimeout(_extractTypingTimer);
+    _extractTypingTimer = null;
+  }
+}
+
 async function runExtract() {
   const file = document.getElementById("extract-file").files[0];
   const password = document.getElementById("extract-password").value;
   const btn = document.getElementById("extract-btn");
 
+  cancelExtractTyping();
   hideErr("extract-err");
   document.getElementById("copy-extract-btn").style.display = "none";
   document.getElementById("extract-result").classList.remove("visible");
@@ -57,6 +67,9 @@ async function runExtract() {
       };
 
       resultBox.classList.add("visible");
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Hidden File Recovered", `Extracted "${filename}" — ready to download.`, "success", 3500);
+      }
       return;
     }
 
@@ -65,6 +78,9 @@ async function runExtract() {
 
     if (data.error) {
       showErr("extract-err", data.error);
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Extraction Error", data.error, "danger", 3800);
+      }
       return;
     }
 
@@ -78,18 +94,30 @@ async function runExtract() {
       badge.textContent = "Incorrect password";
       badge.className = "badge badge-danger";
       msgEl.textContent = "The password you entered is incorrect.";
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Incorrect Password", "Decryption failed — check your password and retry.", "danger", 3500);
+      }
     } else if (data.password_required) {
       badge.textContent = "Password required";
       badge.className = "badge badge-warn";
       msgEl.textContent = "This payload is password protected.";
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Password Required", "Enter the AES-256-GCM decryption password to recover data.", "warn", 3500);
+      }
     } else if (!data.found || !data.message) {
       badge.textContent = "No message found";
       badge.className = "badge badge-warn";
       msgEl.textContent = "(No hidden message detected in this image)";
+      if (typeof showActionBanner === "function") {
+        showActionBanner("No Payload Found", "No embedded StegoScan message was found in this image.", "warn", 3500);
+      }
     } else {
       badge.textContent = "Message recovered";
       badge.className = "badge badge-success";
       document.getElementById("copy-extract-btn").style.display = "inline-flex";
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Message Extracted", `Recovered hidden message (${data.message.length.toLocaleString()} chars).`, "success", 3500);
+      }
 
       msgEl.textContent = "";
       const chars = data.message.split("");
@@ -97,7 +125,9 @@ async function runExtract() {
       const type = () => {
         if (i < chars.length) {
           msgEl.textContent += chars[i++];
-          setTimeout(type, 18);
+          _extractTypingTimer = setTimeout(type, 14);
+        } else {
+          _extractTypingTimer = null;
         }
       };
       type();

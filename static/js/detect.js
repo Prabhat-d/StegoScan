@@ -67,6 +67,9 @@ async function runDetect() {
     const data = await res.json();
     if (data.error) {
       showErr("detect-err", data.error);
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Analysis Failed", data.error, "danger", 3800);
+      }
       return;
     }
 
@@ -91,19 +94,25 @@ async function runDetect() {
     const sigType = data.sig_type || "StegoScan Payload";
 
     if (data.score >= 60) {
-      banner.style.cssText += "background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.3);color:var(--red);";
+      banner.style.background = "rgba(239,68,68,0.08)";
+      banner.style.borderColor = "rgba(239,68,68,0.3)";
+      banner.style.color = "var(--red)";
       icon.textContent = "🚨";
       title.textContent = "Strong Indicators of Hidden Data";
       sub.textContent = data.signature_detected
         ? `Verified ${sigType} header identified in image LSB plane.`
-        : "Multiple statistical signals (RS Steganalysis, Chi-Square, Entropy) confirm high likelihood of hidden steganographic payload.";
+        : "Multiple forensic signals (RS, Sample Pairs Analysis, Weighted Stego, Structural & PoV) confirm hidden steganographic payload.";
     } else if (data.score >= 35) {
-      banner.style.cssText += "background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.3);color:var(--amber);";
+      banner.style.background = "rgba(245,158,11,0.08)";
+      banner.style.borderColor = "rgba(245,158,11,0.3)";
+      banner.style.color = "var(--amber)";
       icon.textContent = "⚠️";
       title.textContent = "Possible Hidden Data";
       sub.textContent = "Some statistical anomalies detected. The image exhibits mild LSB distribution shifts.";
     } else {
-      banner.style.cssText += "background:rgba(0,229,160,0.08);border-color:rgba(0,229,160,0.3);color:var(--green);";
+      banner.style.background = "rgba(0,229,160,0.08)";
+      banner.style.borderColor = "rgba(0,229,160,0.3)";
+      banner.style.color = "var(--green)";
       icon.textContent = "✅";
       title.textContent = "Image Appears Clean";
       sub.textContent = "No significant LSB statistical anomalies or RS steganography signals detected.";
@@ -141,21 +150,24 @@ async function runDetect() {
 
     // Executive Plain-English Summary Text
     const summaryBox = document.getElementById("executive-summary-text");
+    const sizeNote = (data.payload_meta && data.payload_meta.exact_size_bytes)
+      ? `${data.payload_meta.exact_size_bytes.toLocaleString()} bytes`
+      : `~${data.rs_estimated_kb} KB`;
     if (summaryBox) {
       if (score >= 60) {
         summaryBox.innerHTML = `
-          <strong>Verdict:</strong> 🔴 <span style="color: var(--red); font-weight:700;">Secret Hidden Payload Detected (~${data.rs_estimated_kb} KB)</span><br>
-          <strong>Explanation:</strong> StegoScan identified artificial pixel alterations consistent with hidden data embedding. Natural camera photos do not exhibit this degree of lower-bit distribution shift.
+          <strong>Verdict:</strong> 🔴 <span style="color: var(--red); font-weight:700;">Secret Hidden Payload Detected (${sizeNote})</span><br>
+          <strong>Explanation:</strong> StegoScan identified artificial pixel alterations consistent with hidden data embedding. Natural camera photos, AI art, and clean graphics do not exhibit this structural or statistical shift.
         `;
       } else if (score >= 35) {
         summaryBox.innerHTML = `
-          <strong>Verdict:</strong> 🟡 <span style="color: var(--amber); font-weight:700;">Suspicious Pixel Anomalies (~${data.rs_estimated_kb} KB)</span><br>
-          <strong>Explanation:</strong> Mild LSB noise detected. This can happen with heavy image compression or low-light photos, but could indicate low-density hidden data.
+          <strong>Verdict:</strong> 🟡 <span style="color: var(--amber); font-weight:700;">Suspicious Pixel Anomalies (${sizeNote})</span><br>
+          <strong>Explanation:</strong> Mild LSB distribution shifts corroborated across multiple detectors. Could indicate low-density scattered steganography.
         `;
       } else {
         summaryBox.innerHTML = `
           <strong>Verdict:</strong> 🟢 <span style="color: var(--green); font-weight:700;">Clean & Natural Image</span><br>
-          <strong>Explanation:</strong> Pixel bits strictly follow natural camera photo distributions. No steganographic signatures or secret hidden payloads were found.
+          <strong>Explanation:</strong> Pixel distributions align with natural camera, AI-generated, or unmodified digital imagery. No steganographic payloads or LSB anomalies were found.
         `;
       }
     }
@@ -206,12 +218,19 @@ async function runDetect() {
     setTimeout(() => {
       document.getElementById("sv-balance").textContent = (data.balance_ratio * 100).toFixed(2) + "%";
       document.getElementById("sv-entropy").textContent = data.lsb_entropy.toFixed(4);
-      document.getElementById("sv-chip").textContent = data.chi_p < 0.0001 ? "<0.0001" : data.chi_p.toFixed(4);
+      const chiRatioStr = data.chi_ratio !== undefined ? ` (χ²/df=${data.chi_ratio})` : "";
+      document.getElementById("sv-chip").textContent = (data.chi_p < 0.0001 ? "<0.0001" : data.chi_p.toFixed(4)) + chiRatioStr;
 
       const rsRatioEl = document.getElementById("sv-rs-ratio");
       const rsKbEl = document.getElementById("sv-rs-kb");
-      if (rsRatioEl) rsRatioEl.textContent = (data.rs_payload_ratio * 100).toFixed(1) + "%";
-      if (rsKbEl) rsKbEl.textContent = `est. ~${data.rs_estimated_kb} KB payload`;
+      const estRatio = data.est_payload_ratio !== undefined ? data.est_payload_ratio : data.rs_payload_ratio;
+      if (rsRatioEl) rsRatioEl.textContent = (estRatio * 100).toFixed(1) + "%";
+      if (rsKbEl) {
+        const spaPct = ((data.spa_payload_ratio || 0) * 100).toFixed(1);
+        const wsPct = ((data.ws_payload_ratio || 0) * 100).toFixed(1);
+        const rsPct = ((data.rs_payload_ratio || 0) * 100).toFixed(1);
+        rsKbEl.textContent = `RS ${rsPct}% · SPA ${spaPct}% · WS ${wsPct}% (~${data.rs_estimated_kb} KB)`;
+      }
     }, 450);
 
     // Bitplane images (R, G, B, RGB)
@@ -230,19 +249,21 @@ async function runDetect() {
     document.getElementById("ls-ratio").textContent = ratioPct + "%";
 
     // Written summary report
+    const spaPct = ((data.spa_payload_ratio || 0) * 100).toFixed(1);
+    const wsPct = ((data.ws_payload_ratio || 0) * 100).toFixed(1);
+    const flatPct = ((data.flat_anomaly_ratio || 0) * 100).toFixed(1);
     document.getElementById("explain-box").innerHTML = `
 <strong>Steganalysis Forensic Report:</strong><br>
-The risk assessment combines <strong>Header Signature Verification</strong>, <strong>RS Steganalysis (Fridrich et al.)</strong>, 
-<strong>Chi-Square PoV</strong>, <strong>LSB Entropy</strong>, and <strong>Regional Variation</strong>.
+The risk assessment uses a consensus ensemble combining <strong>RS Steganalysis</strong>, <strong>Sample Pairs Analysis (SPA)</strong>, 
+<strong>Weighted Stego (WS)</strong>, <strong>Structural Sequential & Sliding PoV</strong>, and <strong>Flat-Tone Anomaly Detection</strong>.
 <br><br>
 • Signature Status: ${data.signature_detected ? "Verified Magic Header Signature (" + sigType + ")" : "No Magic Signature Header"}<br>
-• RS Estimated Payload: ${(data.rs_payload_ratio * 100).toFixed(1)}% of capacity (${data.rs_estimated_kb} KB)<br>
-• Regional Difference: ${data.region_difference.toFixed(4)}<br>
-• LSB Entropy: ${data.lsb_entropy.toFixed(4)}<br>
-• LSB Bit Ratio: ${ratioPct}%<br>
-• Chi-Square p-value: ${data.chi_p < 0.0001 ? "<0.0001" : data.chi_p.toFixed(4)}
+• Ensemble Payload Estimates — RS: ${(data.rs_payload_ratio * 100).toFixed(1)}% | SPA: ${spaPct}% | WS: ${wsPct}% (~${data.rs_estimated_kb} KB)<br>
+• Sequential / Structural Probe: ${data.sequential_detected ? "Detected" : "None"} | Flat-Tone LSB Noise: ${flatPct}%<br>
+• Regional Difference: ${data.region_difference.toFixed(4)} | LSB Entropy: ${data.lsb_entropy.toFixed(4)} (${ratioPct}% ones)<br>
+• Chi-Square PoV: p = ${data.chi_p < 0.0001 ? "<0.0001" : data.chi_p.toFixed(4)} (χ²/df = ${data.chi_ratio !== undefined ? data.chi_ratio : "—"})
 <br><br>
-<em>Result interpretation: High risk score indicates confirmed presence of steganographic payload data.</em>
+<em>Result interpretation: Clean camera/AI/web images require multi-estimator consensus before flagging, preventing sensor noise false positives.</em>
 `;
 
     // 📦 Payload Metadata Sub-Tab Handling (Shown ONLY when stego payload is detected)
@@ -269,10 +290,11 @@ The risk assessment combines <strong>Header Signature Verification</strong>, <st
         : "est. ~" + data.rs_estimated_kb + " KB";
       if (pmSize) pmSize.textContent = sizeKb;
 
-      const capPctStr = ((data.rs_payload_ratio || 0) * 100).toFixed(1);
+      const capRatio = data.est_payload_ratio !== undefined ? data.est_payload_ratio : (data.rs_payload_ratio || 0);
+      const capPctStr = (capRatio * 100).toFixed(1);
       if (pmCapPct) pmCapPct.textContent = `~${capPctStr}% of cover capacity used`;
 
-      if (pmSig) pmSig.textContent = data.signature_detected ? (data.sig_type || "StegoScan Protocol") : "Headerless / Custom Stego";
+      if (pmSig) pmSig.textContent = data.signature_detected ? (pm.header_magic || data.sig_type || "StegoScan Protocol") : (data.sequential_detected ? "Headerless Sequential LSB" : "Headerless / Scattered Stego");
 
       if (pmHeaderBadge) {
         if (data.signature_detected) {
@@ -287,18 +309,23 @@ The risk assessment combines <strong>Header Signature Verification</strong>, <st
       if (pmDetailsBox) {
         if (data.signature_detected) {
           if (pm.is_encrypted) {
+            const magicLabel = pm.header_magic || "PWS3";
+            const cipherLabel = (magicLabel === "PWS3" || magicLabel === "PWS2") ? "AES-256-GCM authenticated encryption" : "Legacy HMAC-SHA256 CTR authenticated encryption";
+            const depthNote = pm.bit_depth && pm.bit_depth > 1 ? ` (${pm.bit_depth}-bit LSB)` : "";
             pmDetailsBox.innerHTML = `
               <strong>Payload Analysis Summary:</strong><br>
-              • <strong>Encryption:</strong> Payload is protected with AES-256-GCM authenticated encryption.<br>
+              • <strong>Encryption:</strong> Payload is protected with ${cipherLabel}${depthNote}.<br>
               • <strong>Security Guarantee:</strong> Without entering the correct password in the Extract tab, the payload content type (Text, File, or Image) remains cryptographically unreadable.<br>
-              • <strong>Header Magic:</strong> Verified <code style="color:var(--accent);">PWS1</code> StegoScan header prefix.<br>
+              • <strong>Header Magic:</strong> Verified <code style="color:var(--accent);">${magicLabel}</code> StegoScan header prefix.<br>
               • <strong>Exact Package Size:</strong> ${sizeKb}
             `;
           } else {
+            const magicLabel = pm.header_magic || "STG2";
+            const depthNote = pm.bit_depth && pm.bit_depth > 1 ? ` (${pm.bit_depth}-bit LSB)` : "";
             pmDetailsBox.innerHTML = `
               <strong>Payload Analysis Summary:</strong><br>
-              • <strong>Encryption:</strong> Unencrypted plain text / file package.<br>
-              • <strong>Header Magic:</strong> Verified <code style="color:var(--green);">STGO</code> StegoScan header prefix.<br>
+              • <strong>Encryption:</strong> Unencrypted plain text / file package${depthNote}.<br>
+              • <strong>Header Magic:</strong> Verified <code style="color:var(--green);">${magicLabel}</code> StegoScan header prefix.<br>
               • <strong>Decoded Format:</strong> <strong>${pm.content_type}</strong><br>
               • <strong>Exact Package Size:</strong> ${sizeKb}
             `;
@@ -306,9 +333,9 @@ The risk assessment combines <strong>Header Signature Verification</strong>, <st
         } else {
           pmDetailsBox.innerHTML = `
             <strong>Payload Analysis Summary:</strong><br>
-            • <strong>Format:</strong> Headerless or custom steganography tool.<br>
-            • <strong>Statistical Indicators:</strong> RS Steganalysis, Chi-Square PoV, and LSB distribution shifts indicate artificial bit alterations.<br>
-            • <strong>Estimated Volume:</strong> ~${data.rs_estimated_kb} KB hidden payload (~${capPctStr}% of cover image capacity).
+            • <strong>Format:</strong> ${pm.content_type || "Headerless or external steganography tool"}.<br>
+            • <strong>Forensic Indicators:</strong> Confirmed via multi-estimator consensus (RS, SPA, WS, Structural Head Probe, and Flat-Tone checks).<br>
+            • <strong>Estimated Volume:</strong> ${sizeKb} (~${capPctStr}% of cover image capacity).
           `;
         }
       }
@@ -317,37 +344,24 @@ The risk assessment combines <strong>Header Signature Verification</strong>, <st
       if (btnMeta) btnMeta.style.display = "none";
       toggleDetectView("overview");
     }
+    if (typeof showActionBanner === "function") {
+      if (score >= 60) {
+        showActionBanner("Hidden Data Detected", `Risk Score: ${score}/100 · Strong steganographic indicators found.`, "danger", 3800);
+      } else if (score >= 35) {
+        showActionBanner("Suspicious Anomalies", `Risk Score: ${score}/100 · Possible hidden LSB payload.`, "warn", 3800);
+      } else {
+        showActionBanner("Image Appears Clean", `Risk Score: ${score}/100 · No hidden payload detected.`, "success", 3500);
+      }
+    }
   } catch (e) {
     showErr("detect-err", "Server error. Is Flask running?");
+    if (typeof showActionBanner === "function") {
+      showActionBanner("Server Error", "Could not reach the analysis server.", "danger", 3500);
+    }
   } finally {
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = "<span>📊</span><span>Run full analysis</span>";
     }
   }
-}
-
-function showImageCapacity(input) {
-  const file = input.files[0];
-  if (!file) return;
-
-  const img = new Image();
-  img.onload = function () {
-    const capacityBytes = (img.width * img.height * 3) / 8;
-    const userCapacity = capacityBytes * 0.7;
-    const mb = userCapacity / (1024 * 1024);
-    const box = document.getElementById("capacity-info");
-    box.style.display = "block";
-    box.innerHTML = `ⓘ <strong>Image Specs:</strong> ${img.width}×${img.height} px | Hiding Capacity: ~${mb.toFixed(2)} MB`;
-  };
-  img.src = URL.createObjectURL(file);
-}
-
-function showToast(message) {
-  const toast = document.getElementById("toast");
-  toast.textContent = message;
-  toast.classList.add("show");
-  setTimeout(() => {
-    toast.classList.remove("show");
-  }, 2000);
 }

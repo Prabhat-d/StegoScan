@@ -1,8 +1,6 @@
 # 🛡️ StegoScan - Advanced Steganography & Forensic Inspector
 
-**StegoScan** is an end-to-end cybersecurity and steganalysis web platform built to embed, extract, and inspect hidden payloads in digital cover images using Least Significant Bit (LSB) steganography and statistical steganalysis math.
-
-Combines high-speed in-memory image processing, authenticated AES-256-GCM encryption, RS Steganalysis (Fridrich et al.), and Westfeld Chi-Square PoV (Pairs of Values) parity equalization for real-time forensic detection.
+**StegoScan** is an end-to-end cybersecurity and steganalysis web platform built to embed, extract, and inspect hidden payloads in digital cover images using Least Significant Bit (LSB) steganography, authenticated AES-256-GCM encryption, and a multi-estimator forensic steganalysis ensemble.
 
 ---
 
@@ -15,44 +13,32 @@ Combines high-speed in-memory image processing, authenticated AES-256-GCM encryp
 ## ⚡ Core Modules & Features
 
 ### 🔐 1. Payload Embedder (`/embed`)
-- **Multi-Format Payloads**: Hide secret text messages, documents (`.pdf`, `.docx`, `.zip`), or hidden cover images inside PNG/JPG/WEBP/BMP cover images.
-- **Authenticated AES-256-GCM Encryption**: Optional password protection using PBKDF2 key derivation and Galois/Counter Mode authentication.
-- **Protocol Magic Headers**: Injects zero-latency magic prefixes (`STGO` for unencrypted, `PWS1` for AES-256 encrypted packages).
-- **Adaptive Memory Safety**: Enforces 25MB safety caps and explicit memory garbage collection (`gc.collect()`).
+- **Multi-Format Payloads**: Hide secret text messages, documents (`.pdf`, `.docx`, `.zip`), or hidden images inside PNG/JPG/WEBP/BMP/TIFF cover images.
+- **Compact Zlib Binary Packing & Adaptive LSB Depth**: Eliminates Base64 overhead (`STG2` / `PWS3`), automatically compresses payloads with `zlib`, and seamlessly scales LSB depth (`1-bit`, `2-bit`, or `4-bit` per channel) to fit up to 4x more data inside cover images while preserving full resolution whenever needed.
+- **Authenticated AES-256-GCM Encryption**: Optional password protection using PBKDF2-HMAC-SHA256 (200,000 iterations) and standard AES-256-GCM AEAD (`PWS3` protocol, with backward-compatible decryption for legacy `PWS2` / `PWS1` / `STGO` packages).
+- **Adaptive Memory Safety**: Vectorized NumPy bit manipulation, 100 MB local upload cap (configurable via `MAX_UPLOAD_MB`), and explicit garbage collection (`gc.collect()`).
 
 ### 📥 2. Payload Extractor (`/extract`)
-- **Smart Payload Reconstruction**: Recovers plaintext messages, downloads original embedded files with intact filenames/MIME types, or displays hidden images.
-- **Cryptographic Verification**: Verifies AES-256 GCM authentication tags and prompts for passwords when accessing encrypted packages.
-- **Strict Format Checking**: Rejects lossy formats (`.jpg`/`.webp`) during extraction to prevent bit corruption.
+- **Auto Bit-Depth Recovery**: Automatically detects and extracts 1-bit, 2-bit, and 4-bit LSB payloads without extra user configuration.
+- **Smart Payload Reconstruction**: Recovers plaintext messages, streams original embedded files with intact filenames/MIME types, or recovers hidden images.
+- **Cryptographic Verification**: Verifies AES-256-GCM authentication tags (and legacy `PWS1` HMAC tags) and prompts for passwords when accessing encrypted packages.
+- **Strict Format Checking**: Rejects lossy formats (`.jpg`/`.jpeg`) during extraction to prevent bit corruption.
 
-### 🔬 3. Forensic Steganalysis Engine (`/detect`)
-- **RS Steganalysis (Fridrich et al.)**: Dual quadratic curve solver evaluating regular ($R_m$) vs singular ($S_m$) pixel mask correlations to estimate hidden payload volume in KB and cover capacity percentage.
-- **Spatial Block Westfeld Chi-Square PoV**: Evaluates 4 spatial image blocks (0–25%, 25–50%, 50–75%, 75–100%) to catch sequential, localized, and single-channel LSB attacks ($p \to 1.0$).
-- **Regional LSB Variance**: Measures LSB ratio variance across 20 spatial image slices to flag non-uniform embedding patterns.
-- **LSB Bit Balance & Entropy**: Evaluates Shannon LSB entropy ($1.0000$ max) and 50:50 parity distribution shifts.
-- **📦 Payload Metadata Inspector**: Conditional sub-tab unlocked only when hidden data is detected. Displays decoded encryption layer, content type, exact byte size, and header signature validation.
-- **29x Speedup Acceleration**: Optimized PNG base64 stream encoding, executing full statistical analysis in **<0.3 seconds**.
-
----
-
-## 🧠 Forensic Math & Detection Logic
-
-### 1. RS Steganalysis (Fridrich et al.)
-Calculates regular ($R_m$, $R_{-m}$) and singular ($S_m$, $S_{-m}$) pixel groups under dual spatial masks ($M = [0, 1, 1, 0]$):
-$$\Delta R = R_m - R_{-m}, \quad \Delta S = S_m - S_{-m}$$
-Solving the quadratic intersection estimates the payload ratio $p$ independently of header signatures or encryption.
-
-### 2. Westfeld Chi-Square PoV Parity Test
-Evaluates frequency equalization between adjacent intensity pairs $(2k, 2k+1)$:
-$$\chi^2 = \sum_{k=0}^{127} \frac{(n_{2k} - n_{2k+1})^2}{2 y_k}$$
-Under steganographic embedding, $n_{2k} \approx n_{2k+1}$, causing $\chi^2 \to 0$ and $p \to 1.0000$ (indicating stego parity equalization).
+### 🔬 3. Multi-Estimator Forensic Engine (`/detect`)
+- **RS Steganalysis (Fridrich et al.)**: Boundary-guarded dual quadratic solver evaluating regular ($R_m$) vs singular ($S_m$) pixel group shifts.
+- **Sample Pairs Analysis (SPA — Dumitrescu et al.)**: Finite-state transition matrix over adjacent pixel pairs for sensitive distributed payload estimation.
+- **Weighted Stego-Image (WS — Fridrich & Goljan)**: Variance-weighted 4-neighbor linear predictor residual estimator.
+- **Structural Head Probe & Sliding-Window PoV Chi-Square**: Inspects raw head bits and progressive scanline windows at 1:1 native resolution to catch tiny sequential payloads (even 1-word messages) without relying on magic signature strings.
+- **Flat-Tone LSB Anomaly Detector**: Detects LSB corruption inside screenshots, documents, and UI graphics while excluding clean ramps and periodic dithering.
+- **Low False-Positive Consensus**: Per-channel multi-estimator agreement + adaptive noise-floor calibration keeps clean camera clicks (including high-ISO noise), AI-generated art, web JPEGs, and UI screenshots accurately classified as clean.
+- **📦 Payload Metadata Inspector**: Conditional sub-tab displaying encryption layer, decoded content type, exact byte size, and signature status.
 
 ---
 
 ## 🛠️ Tech Stack
 
 - **Frontend**: HTML5, Vanilla CSS3 (Glassmorphism UI, Responsive Mobile Design), Client-Side JS, HTML5 Canvas.
-- **Backend**: Python 3.13, Flask 3.1, NumPy 2.2, SciPy 1.15, Pillow (PIL) 11.1, Cryptography 44.0.
+- **Backend**: Python 3, Flask 3.x, NumPy, Pillow (PIL), Cryptography (AES-256-GCM).
 - **Deployment**: Render WSGI (Gunicorn), Vercel Serverless (`@vercel/python`).
 
 ---
@@ -66,13 +52,13 @@ StegoScan/
 ├── requirements.txt           # Python Dependencies
 ├── README.md                  # Project Documentation
 ├── core/
-│   ├── security.py            # AES-256-GCM Cryptographic Engine (PBKDF2)
-│   ├── steganalysis.py        # RS Steganalysis, Chi-Square PoV & Metadata Probe
-│   └── stego_engine.py        # LSB Payload Serialization & Bit Manipulation
+│   ├── security.py            # AES-256-GCM (PWS3/PWS2), Zlib Packing & Legacy Compatibility
+│   ├── steganalysis.py        # RS, SPA, WS, Chi-Square PoV, Flat-Tone & Head Probes
+│   └── stego_engine.py        # Vectorized 1/2/4-bit LSB Engine & Cover Optimization
 ├── routes/
-│   ├── embed_routes.py        # /embed Endpoint with Format & 25MB Caps
-│   ├── extract_routes.py      # /extract Endpoint with Format & Password Verification
-│   └── detect_routes.py       # /detect Endpoint with Spatial Block Analysis & Metadata
+│   ├── embed_routes.py        # /embed Endpoint (Adaptive 1/2/4-bit LSB & Zlib Compression)
+│   ├── extract_routes.py      # /extract Endpoint (Auto Bit-Depth & AES-GCM Verification)
+│   └── detect_routes.py       # /detect Endpoint (Multi-Estimator Forensic Consensus)
 ├── templates/
 │   └── index.html             # Main Forensic Dashboard Template
 └── static/
@@ -105,15 +91,6 @@ StegoScan/
 
 ---
 
-## 🚀 Deploying to Vercel
-
-1. Fork or push this repository to GitHub.
-2. Log in to [Vercel](https://vercel.com) and click **Add New Project**.
-3. Import `Prabhat-d/StegoScan`. Vercel automatically detects `vercel.json`.
-4. Click **Deploy**.
-
----
-
 ## 👨‍💻 Developer Profile
 
 Developed with ❤️ by **Prabhat Jhanji**  
@@ -124,4 +101,4 @@ Developed with ❤️ by **Prabhat Jhanji**
 
 ## 🔐 License & Security Notice
 
-Created for educational, security research, and digital forensics purposes. Steganography detection provides probabilistic indicators based on statistical signals.
+Created for educational, security research, and digital forensics purposes. Steganography detection provides probabilistic forensic indicators based on statistical and structural signals.

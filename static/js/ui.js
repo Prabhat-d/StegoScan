@@ -1,9 +1,10 @@
-/* UI interactions, file pickers, comparison slider, and modal handlers */
+/* UI interactions, file pickers, comparison slider, tab reset, and modal handlers */
 
 const ALLOWED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif']);
-const PNG_ONLY_EXTS = new Set(['png']);
+const LOSSLESS_EXTS = new Set(['png', 'bmp', 'tiff', 'tif', 'webp']);
+const PNG_ONLY_EXTS = LOSSLESS_EXTS;
+const MAX_UPLOAD_MB = 100;
 
-// Pops a red error banner at top-center of the screen — visible regardless of scroll position
 function showFormatErrorToast(msg) {
   let toast = document.getElementById('format-error-toast');
   if (!toast) {
@@ -17,11 +18,6 @@ function showFormatErrorToast(msg) {
   toast._hideTimer = setTimeout(() => toast.classList.remove('show'), 4500);
 }
 
-/**
- * Validates file extension immediately on file pick.
- * allowedExts: Set of allowed extensions (default: all image types)
- * customMsg:   Optional override for the toast message
- */
 function validateImageFile(input, errId, allowedExts, customMsg) {
   if (errId) hideErr(errId);
   const file = input.files[0];
@@ -69,19 +65,91 @@ document.addEventListener("click", (e) => {
   }
 });
 
+function _revokeAndClearImg(imgId) {
+  const img = document.getElementById(imgId);
+  if (!img) return;
+  if (img.src && img.src.startsWith("blob:")) {
+    try { URL.revokeObjectURL(img.src); } catch (_) {}
+  }
+  img.src = "";
+}
+
+function clearAllTabsState() {
+  // Cancel any active extract typing animation
+  if (typeof cancelExtractTyping === "function") {
+    cancelExtractTyping();
+  }
+
+  // 1. Clear Embed Tab
+  clearSelectedImage("embed-file", "embed-prev", "embed-prev-wrap");
+  const capInfo = document.getElementById("capacity-info");
+  if (capInfo) {
+    capInfo.style.display = "none";
+    capInfo.innerHTML = "";
+  }
+  resetEmbedForm();
+  _revokeAndClearImg("embed-orig");
+  _revokeAndClearImg("embed-stego");
+  _revokeAndClearImg("stego-slider-orig");
+  _revokeAndClearImg("stego-slider-stego");
+  if (typeof stegoB64 !== "undefined") stegoB64 = null;
+  const dlBtn = document.getElementById("dl-btn");
+  if (dlBtn) dlBtn.onclick = null;
+
+  // 2. Clear Extract Tab
+  clearSelectedImage("extract-file", "extract-prev", "extract-prev-wrap");
+  const extPass = document.getElementById("extract-password");
+  if (extPass) extPass.value = "";
+  const extMsg = document.getElementById("extract-msg");
+  if (extMsg) extMsg.textContent = "";
+  const copyExtBtn = document.getElementById("copy-extract-btn");
+  if (copyExtBtn) copyExtBtn.style.display = "none";
+  const extDlBtn = document.getElementById("extract-download");
+  if (extDlBtn) {
+    extDlBtn.style.display = "none";
+    extDlBtn.onclick = null;
+  }
+
+  // 3. Clear Detect Tab
+  clearSelectedImage("detect-file", "detect-prev", "detect-prev-wrap");
+  const detectWarn = document.getElementById("detect-warning");
+  if (detectWarn) {
+    detectWarn.style.display = "none";
+    detectWarn.textContent = "";
+  }
+  if (typeof currentBitplanes !== "undefined") currentBitplanes = null;
+  _revokeAndClearImg("lsb-img");
+  const ring = document.getElementById("score-ring");
+  if (ring) ring.style.strokeDashoffset = 175.9;
+  const scoreNum = document.getElementById("score-num");
+  if (scoreNum) scoreNum.textContent = "0";
+  const reasonsList = document.getElementById("reasons-list");
+  if (reasonsList) reasonsList.innerHTML = "";
+  const summaryBox = document.getElementById("executive-summary-text");
+  if (summaryBox) summaryBox.textContent = "—";
+
+  resetResults();
+}
+
 function switchTab(name, btn) {
+  const targetPanel = document.getElementById("panel-" + name);
+  const isAlreadyActive = targetPanel && targetPanel.classList.contains("active");
+
+  if (!isAlreadyActive) {
+    clearAllTabsState();
+  }
+
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
   document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
 
-  if (btn) {
+  if (btn && btn.classList.contains("tab-btn")) {
     btn.classList.add("active");
   } else {
     const targetBtn = document.querySelector(`.tab-btn[onclick*="'${name}'"]`);
     if (targetBtn) targetBtn.classList.add("active");
   }
 
-  const panel = document.getElementById("panel-" + name);
-  if (panel) panel.classList.add("active");
+  if (targetPanel) targetPanel.classList.add("active");
 
   const labels = {
     embed: { icon: "🔒", label: "Embed Secret Message" },
@@ -104,8 +172,8 @@ function previewImage(input, id) {
   const file = input.files[0];
   if (!file) return;
 
-  if (file.size > 25 * 1024 * 1024) {
-    showToast("Image size must be below 25 MB");
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+    showToast(`Image size must be below ${MAX_UPLOAD_MB} MB`);
     input.value = "";
     return;
   }
@@ -120,6 +188,9 @@ function previewImage(input, id) {
 
   const el = document.getElementById(id);
   const wrap = document.getElementById(id + "-wrap");
+  if (el.src && el.src.startsWith("blob:")) {
+    try { URL.revokeObjectURL(el.src); } catch (_) {}
+  }
   el.src = URL.createObjectURL(file);
   el.style.display = "block";
   if (wrap) wrap.style.display = "inline-block";
@@ -138,6 +209,9 @@ function clearSelectedImage(inputId, imgId, wrapId) {
 
   if (input) input.value = "";
   if (img) {
+    if (img.src && img.src.startsWith("blob:")) {
+      try { URL.revokeObjectURL(img.src); } catch (_) {}
+    }
     img.src = "";
     img.style.display = "none";
   }
@@ -146,10 +220,16 @@ function clearSelectedImage(inputId, imgId, wrapId) {
 
 function resetResults() {
   document.querySelectorAll(".result-box").forEach((box) => box.classList.remove("visible"));
-  document.querySelectorAll(".err").forEach((err) => (err.style.display = "none"));
+  document.querySelectorAll(".err").forEach((err) => {
+    err.style.display = "none";
+    err.textContent = "";
+  });
 
   const success = document.getElementById("embed-success");
-  if (success) success.style.display = "none";
+  if (success) {
+    success.style.display = "none";
+    success.textContent = "";
+  }
 
   const btnMeta = document.getElementById("tab-btn-metadata");
   if (btnMeta) btnMeta.style.display = "none";
@@ -160,21 +240,40 @@ function resetResults() {
 
 function resetEmbedForm() {
   resetResults();
-  document.getElementById("embed-msg").value = "";
-  document.getElementById("embed-password").value = "";
-  document.getElementById("secret-file").value = "";
-  document.getElementById("secret-image").value = "";
+  const msg = document.getElementById("embed-msg");
+  const pw = document.getElementById("embed-password");
+  const warn = document.getElementById("embed-pass-warn");
+  const sf = document.getElementById("secret-file");
+  const si = document.getElementById("secret-image");
 
-  document.getElementById("hidden-file-info").style.display = "none";
-  document.getElementById("hidden-image-info").style.display = "none";
-  document.getElementById("hidden-image-wrap").style.display = "none";
+  if (msg) msg.value = "";
+  if (pw) pw.value = "";
+  if (warn) warn.style.display = "none";
+  if (sf) sf.value = "";
+  if (si) si.value = "";
 
+  const sfPicker = document.getElementById("secret-file-picker");
+  const sfName = document.getElementById("secret-file-name");
+  if (sfPicker) sfPicker.classList.remove("active");
+  if (sfName) sfName.textContent = "Choose any file to hide inside the image";
+
+  const siPicker = document.getElementById("secret-image-picker");
+  const siName = document.getElementById("secret-image-name");
+  if (siPicker) siPicker.classList.remove("active");
+  if (siName) siName.textContent = "Choose an image file to hide inside the cover image";
+
+  const hfi = document.getElementById("hidden-file-info");
+  const hii = document.getElementById("hidden-image-info");
+  const hiw = document.getElementById("hidden-image-wrap");
+  if (hfi) { hfi.style.display = "none"; hfi.innerHTML = ""; }
+  if (hii) { hii.style.display = "none"; hii.innerHTML = ""; }
+  if (hiw) hiw.style.display = "none";
+  _revokeAndClearImg("hidden-image-preview");
+
+  if (typeof selectHideType === "function") {
+    selectHideType("text", "Text message");
+  }
   selectedPayloadMB = 0;
-  document.getElementById("embedding-profile").value = "standard";
-  document.getElementById("profile-selected").textContent = "Standard";
-  document.getElementById("profile-description").textContent =
-    "Standard profile embeds only the original payload for minimal image modification.";
-  document.getElementById("embed-success").style.display = "none";
 }
 
 function toggleHideType() {
@@ -192,7 +291,7 @@ function selectHideType(value, label) {
   document.getElementById("hide-type").value = value;
   document.getElementById("hide-type-selected").textContent = label;
 
-  document.querySelectorAll(".custom-select-option").forEach((option) => {
+  document.querySelectorAll("#hide-type-menu .custom-select-option").forEach((option) => {
     option.classList.remove("active");
     if (option.dataset.value === value) option.classList.add("active");
   });
@@ -208,45 +307,26 @@ function showHiddenFile(input) {
     box.style.display = "none";
     return;
   }
-  const mb = (file.size * 1.35) / (1024 * 1024);
+  const mb = file.size / (1024 * 1024);
   selectedPayloadMB = mb;
   box.style.display = "block";
-  box.innerHTML = `📄 ${file.name}<br>Size: ${mb.toFixed(2)} MB`;
+  box.innerHTML = `📄 ${file.name}<br>Raw Size: ${mb >= 0.1 ? mb.toFixed(2) + " MB" : (file.size / 1024).toFixed(1) + " KB"} (compressed automatically with zlib)`;
 }
 
 function showHiddenImage(input) {
   const file = input.files[0];
   if (!file) return;
-  const mb = (file.size * 1.35) / (1024 * 1024);
+  const mb = file.size / (1024 * 1024);
   selectedPayloadMB = mb;
   document.getElementById("hidden-image-info").style.display = "block";
-  document.getElementById("hidden-image-info").innerHTML = `🖼️ ${file.name}<br>Size: ${mb.toFixed(2)} MB`;
+  document.getElementById("hidden-image-info").innerHTML = `🖼️ ${file.name}<br>Raw Size: ${mb >= 0.1 ? mb.toFixed(2) + " MB" : (file.size / 1024).toFixed(1) + " KB"}`;
 
   const preview = document.getElementById("hidden-image-preview");
+  if (preview.src && preview.src.startsWith("blob:")) {
+    try { URL.revokeObjectURL(preview.src); } catch (_) {}
+  }
   preview.src = URL.createObjectURL(file);
   document.getElementById("hidden-image-wrap").style.display = "block";
-}
-
-function toggleProfileSelect() {
-  document.getElementById("profile-select").classList.toggle("open");
-}
-
-function selectProfile(value, label) {
-  document.getElementById("embedding-profile").value = value;
-  document.getElementById("profile-selected").textContent = label;
-
-  document.querySelectorAll("#profile-menu .custom-select-option").forEach((option) => {
-    option.classList.remove("active");
-    if (option.dataset.value === value) option.classList.add("active");
-  });
-
-  const desc = document.getElementById("profile-description");
-  if (value === "standard") {
-    desc.textContent = "Standard profile embeds only the original payload sequentially for minimal image modification.";
-  } else {
-    desc.textContent = "Robust profile uses Keyed PRNG Bit Scattering to distribute payload bits across the whole image, evading spatial region detectors.";
-  }
-  document.getElementById("profile-select").classList.remove("open");
 }
 
 function updatePickedFile(input, pickerId, textId, defaultText) {
@@ -305,7 +385,6 @@ document.querySelectorAll(".dropzone").forEach((dz) => {
   });
 })();
 
-// Interactive stego comparison slider
 function setupComparisonSlider() {
   const container = document.getElementById("stego-slider-container");
   const overlay = document.getElementById("stego-slider-overlay");
@@ -347,7 +426,6 @@ setInterval(updateClock, 1000);
 updateClock();
 document.addEventListener("DOMContentLoaded", setupComparisonSlider);
 
-// Modal overlay triggers
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
   if (modal) {
@@ -379,8 +457,205 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+function clearHiddenImage() {
+  const si = document.getElementById("secret-image");
+  const picker = document.getElementById("secret-image-picker");
+  const nameEl = document.getElementById("secret-image-name");
+  const wrap = document.getElementById("hidden-image-wrap");
+  const info = document.getElementById("hidden-image-info");
+  if (si) si.value = "";
+  if (picker) picker.classList.remove("active");
+  if (nameEl) nameEl.textContent = "Choose an image file to hide inside the cover image";
+  if (wrap) wrap.style.display = "none";
+  if (info) { info.style.display = "none"; info.innerHTML = ""; }
+  _revokeAndClearImg("hidden-image-preview");
+  selectedPayloadMB = 0;
+}
+
+function showImageCapacity(input) {
+  const file = input.files[0];
+  if (!file) return;
+
+  const img = new Image();
+  const objUrl = URL.createObjectURL(file);
+  img.onload = function () {
+    const cap1BitMB = ((img.width * img.height * 3) / 8) / (1024 * 1024);
+    const cap4BitMB = cap1BitMB * 4;
+    const box = document.getElementById("capacity-info");
+    box.style.display = "block";
+    box.innerHTML = `ⓘ <strong>Image Specs:</strong> ${img.width}×${img.height} px | 1-bit Invisible: ~${cap1BitMB.toFixed(2)} MB · Max (4-bit): ~${cap4BitMB.toFixed(2)} MB`;
+    URL.revokeObjectURL(objUrl);
+  };
+  img.src = objUrl;
+}
+
+function showToast(message) {
+  const toast = document.getElementById("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2000);
+}
+
+/**
+ * Top notification banner with 3.5s auto-dismiss, close button, and 4-direction drag/swipe.
+ * variant: "success" | "warn" | "danger"
+ */
+function showActionBanner(title, message, variant = "success", durationMs = 3500) {
+  let wrap = document.getElementById("action-banner-wrap");
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.id = "action-banner-wrap";
+    document.body.appendChild(wrap);
+  }
+  wrap.innerHTML = "";
+
+  const icons = { success: "✅", warn: "⚠️", danger: "🚨" };
+  const banner = document.createElement("div");
+  banner.className = `action-banner ${variant}`;
+
+  const iconEl = document.createElement("div");
+  iconEl.className = "action-banner-icon";
+  iconEl.textContent = icons[variant] || "ℹ️";
+
+  const bodyEl = document.createElement("div");
+  bodyEl.className = "action-banner-body";
+
+  const titleEl = document.createElement("div");
+  titleEl.className = "action-banner-title";
+  titleEl.textContent = title;
+
+  const msgEl = document.createElement("div");
+  msgEl.className = "action-banner-msg";
+  msgEl.textContent = message;
+
+  const hintEl = document.createElement("div");
+  hintEl.className = "action-banner-hint";
+  hintEl.textContent = "Drag any direction or click ✕ to dismiss";
+
+  bodyEl.append(titleEl, msgEl, hintEl);
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "notify-close-btn";
+  closeBtn.setAttribute("aria-label", "Close notification");
+  closeBtn.textContent = "✕";
+
+  const progWrap = document.createElement("div");
+  progWrap.className = "action-banner-progress";
+  const progBar = document.createElement("div");
+  progBar.className = "action-banner-bar";
+  progWrap.appendChild(progBar);
+
+  banner.append(iconEl, bodyEl, closeBtn, progWrap);
+  wrap.appendChild(banner);
+
+  let dismissed = false;
+  let remaining = durationMs;
+  let timerStart = 0;
+  let autoTimer = null;
+  let isDragging = false;
+  let startX = 0;
+  let startY = 0;
+  let curX = 0;
+  let curY = 0;
+
+  function dismissBanner(tx = 0, ty = -28) {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(autoTimer);
+    banner.classList.remove("dragging");
+    banner.style.transition = "transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease";
+    banner.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(0.95)`;
+    banner.style.opacity = "0";
+    setTimeout(() => {
+      if (banner.parentNode) banner.remove();
+    }, 240);
+  }
+
+  function startTimer() {
+    if (dismissed) return;
+    clearTimeout(autoTimer);
+    timerStart = performance.now();
+    progBar.style.transition = `transform ${remaining}ms linear`;
+    progBar.style.transform = "scaleX(0)";
+    autoTimer = setTimeout(() => dismissBanner(0, -28), remaining);
+  }
+
+  function pauseTimer() {
+    if (dismissed) return;
+    clearTimeout(autoTimer);
+    const elapsed = performance.now() - timerStart;
+    remaining = Math.max(200, remaining - elapsed);
+    const frac = Math.max(0, Math.min(1, remaining / durationMs));
+    progBar.style.transition = "none";
+    progBar.style.transform = `scaleX(${frac})`;
+  }
+
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    dismissBanner(0, -28);
+  });
+
+  banner.addEventListener("pointerenter", () => {
+    if (!isDragging) pauseTimer();
+  });
+  banner.addEventListener("pointerleave", () => {
+    if (!isDragging) startTimer();
+  });
+
+  banner.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".notify-close-btn")) return;
+    isDragging = true;
+    startX = e.clientX;
+    startY = e.clientY;
+    curX = 0;
+    curY = 0;
+    pauseTimer();
+    banner.classList.add("dragging");
+    try { banner.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+
+  banner.addEventListener("pointermove", (e) => {
+    if (!isDragging || dismissed) return;
+    curX = e.clientX - startX;
+    curY = e.clientY - startY;
+    const dist = Math.hypot(curX, curY);
+    banner.style.transform = `translate3d(${curX}px, ${curY}px, 0)`;
+    banner.style.opacity = String(Math.max(0.25, 1 - dist / 200));
+  });
+
+  function endDrag(e) {
+    if (!isDragging || dismissed) return;
+    isDragging = false;
+    banner.classList.remove("dragging");
+    try { banner.releasePointerCapture(e.pointerId); } catch (_) {}
+
+    // Swipe threshold: horizontal (>= 70px) or vertical (>= 42px)
+    if (Math.abs(curX) >= 70 || Math.abs(curY) >= 42) {
+      const throwX = Math.abs(curX) >= 20 ? Math.sign(curX) * Math.max(220, Math.abs(curX) * 2.5) : curX * 2;
+      const throwY = Math.abs(curY) >= 20 ? Math.sign(curY) * Math.max(150, Math.abs(curY) * 2.5) : curY * 2;
+      dismissBanner(throwX, throwY);
+    } else {
+      banner.style.transition = "transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.2s ease";
+      banner.style.transform = "translate3d(0, 0, 0)";
+      banner.style.opacity = "1";
+      startTimer();
+    }
+  }
+
+  banner.addEventListener("pointerup", endDrag);
+  banner.addEventListener("pointercancel", endDrag);
+
+  requestAnimationFrame(() => {
+    banner.classList.add("show");
+    progBar.style.transform = "scaleX(1)";
+    requestAnimationFrame(() => startTimer());
+  });
+}
+
 // ─── Drag & Drop Engine ──────────────────────────────────────────────────────
-// Config for each dropzone: which input to populate, what to validate, what to run after drop
 const DROPZONE_CONFIGS = [
   {
     zoneId:   "embed-drop",
@@ -400,10 +675,10 @@ const DROPZONE_CONFIGS = [
     inputId:  "extract-file",
     errId:    "extract-err",
     allowedExts: PNG_ONLY_EXTS,
-    customMsg: "❌ Extract requires a PNG image — {ext} files use lossy compression that destroys hidden data.",
+    customMsg: "❌ Extract requires a lossless image (PNG/BMP/TIFF) — {ext} files use lossy compression that destroys hidden data.",
     onDrop: (input) => {
       if (!validateImageFile(input, "extract-err", PNG_ONLY_EXTS,
-        "❌ Extract requires a PNG image — {ext} files use lossy compression that destroys hidden data.")) return;
+        "❌ Extract requires a lossless image (PNG/BMP/TIFF) — {ext} files use lossy compression that destroys hidden data.")) return;
       resetResults();
       previewImage(input, "extract-prev");
     }
@@ -428,7 +703,6 @@ function initDropzones() {
     const input = document.getElementById(inputId);
     if (!zone || !input) return;
 
-    // Prevent browser default of opening the file in a new tab
     zone.addEventListener("dragover", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -442,7 +716,6 @@ function initDropzones() {
     });
 
     zone.addEventListener("dragleave", (e) => {
-      // Only remove highlight when cursor truly leaves the zone (not a child element)
       if (!zone.contains(e.relatedTarget)) {
         zone.classList.remove("over");
       }
@@ -456,7 +729,6 @@ function initDropzones() {
       const files = e.dataTransfer.files;
       if (!files || files.length === 0) return;
 
-      // Inject the dropped file into the hidden <input> so onDrop callbacks work normally
       const dt = new DataTransfer();
       dt.items.add(files[0]);
       input.files = dt.files;
@@ -466,7 +738,6 @@ function initDropzones() {
   });
 }
 
-// Initialise after DOM is ready
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", initDropzones);
 } else {

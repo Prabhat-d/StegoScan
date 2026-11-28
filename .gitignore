@@ -11,4 +11,7 @@ uploads/
 .DS_Store
 .vscode/
 
+backups/
+scratch/
+
 *.log

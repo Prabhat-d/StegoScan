@@ -6,7 +6,6 @@ async function runEmbed() {
   const hideType = document.getElementById("hide-type").value;
   const message = document.getElementById("embed-msg").value.trim();
   const password = document.getElementById("embed-password").value;
-  const embeddingProfile = document.getElementById("embedding-profile").value;
 
   const hiddenFile = document.getElementById("secret-file").files[0];
   const hiddenImage = document.getElementById("secret-image").files[0];
@@ -28,7 +27,6 @@ async function runEmbed() {
   form.append("image", coverImage);
   form.append("password", password);
   form.append("payload_type", hideType);
-  form.append("embedding_profile", embeddingProfile);
 
   if (hideType === "text") form.append("message", message);
   if (hideType === "file") form.append("hidden_file", hiddenFile);
@@ -36,8 +34,8 @@ async function runEmbed() {
 
   try {
     optimizeBox.style.display = "block";
-    optimizeBox.textContent = "Embedding secret payload into image LSBs...";
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    optimizeBox.textContent = "Compressing & embedding secret payload into image LSBs...";
+    await new Promise((resolve) => setTimeout(resolve, 80));
 
     const res = await fetch("/embed", {
       method: "POST",
@@ -46,12 +44,24 @@ async function runEmbed() {
 
     const data = await res.json();
     if (data.error) {
+      optimizeBox.style.display = "none";
       showErr("embed-err", data.error);
+      if (typeof showActionBanner === "function") {
+        showActionBanner("Embedding Failed", data.error, "danger", 3800);
+      }
       return;
     }
 
+    const bpc = data.bit_depth || 1;
+    const bpcDesc =
+      bpc === 1
+        ? "1-bit LSB encoding — max ±1 pixel change (invisible)"
+        : bpc === 2
+        ? "2-bit LSB encoding — extended 2x capacity (±3 px)"
+        : "4-bit LSB encoding — maximum 4x capacity (±15 px)";
+
     optimizeBox.style.display = "block";
-    optimizeBox.textContent = "✓ Embedding completed successfully.";
+    optimizeBox.textContent = `✓ Embedding completed successfully (${bpc}-bit LSB).`;
     stegoB64 = data.stego;
 
     const coverUrl = URL.createObjectURL(coverImage);
@@ -69,13 +79,24 @@ async function runEmbed() {
 
     const pct = ((data.bits_used / data.capacity) * 100).toFixed(2);
     document.getElementById("cap-label").textContent =
-      `Capacity used: ${pct}% (${data.bits_used.toLocaleString()} of ${data.capacity.toLocaleString()} bits)`;
+      `Capacity used (${bpc}-bit LSB): ${pct}% (${data.bits_used.toLocaleString()} of ${data.capacity.toLocaleString()} bits)`;
     document.getElementById("cap-fill").style.width = Math.max(pct, 0.5) + "%";
 
     document.getElementById("meta-bits").textContent = data.bits_used.toLocaleString();
     document.getElementById("meta-cap").textContent = data.capacity.toLocaleString();
+    const metaBpc = document.getElementById("meta-bpc");
+    if (metaBpc) metaBpc.textContent = bpcDesc;
 
     document.getElementById("embed-result").classList.add("visible");
+
+    if (typeof showActionBanner === "function") {
+      showActionBanner(
+        "Embedding Complete",
+        `Secret ${hideType} embedded using ${bpc}-bit LSB (${pct}% capacity used).`,
+        "success",
+        3500
+      );
+    }
 
     document.getElementById("dl-btn").onclick = () => {
       const a = document.createElement("a");
@@ -84,6 +105,7 @@ async function runEmbed() {
       a.click();
     };
   } catch (e) {
+    optimizeBox.style.display = "none";
     showErr("embed-err", "Server error.");
   } finally {
     btn.disabled = false;
