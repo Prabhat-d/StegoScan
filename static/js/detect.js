@@ -56,15 +56,11 @@ async function runDetect() {
   const btn = document.getElementById("detect-btn");
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = '<div class="spinner"></div><span>Analyzing...</span>';
+    btn.innerHTML = '<div class="spinner"></div><span>Analyzing in browser...</span>';
   }
 
-  const form = new FormData();
-  form.append("image", file);
-
   try {
-    const res = await fetch("/detect", { method: "POST", body: form });
-    const data = await res.json();
+    const data = await window.StegoWorkerBridge.runClientDetect({ imageFile: file });
     if (data.error) {
       showErr("detect-err", data.error);
       if (typeof showActionBanner === "function") {
@@ -354,9 +350,10 @@ The risk assessment uses a consensus ensemble combining <strong>RS Steganalysis<
       }
     }
   } catch (e) {
-    showErr("detect-err", "Server error. Is Flask running?");
+    const errMsg = e && e.message ? e.message : "Client forensic analysis error.";
+    showErr("detect-err", errMsg);
     if (typeof showActionBanner === "function") {
-      showActionBanner("Server Error", "Could not reach the analysis server.", "danger", 3500);
+      showActionBanner("Analysis Error", errMsg, "danger", 3500);
     }
   } finally {
     if (btn) {

@@ -1,6 +1,8 @@
-/* Embed form submission & result slider rendering */
+/* Client-side Embed execution & result slider rendering (Option C Web Worker) */
 
 let stegoB64 = null;
+let stegoBlobUrl = null;
+
 async function runEmbed() {
   const coverImage = document.getElementById("embed-file").files[0];
   const hideType = document.getElementById("hide-type").value;
@@ -21,36 +23,20 @@ async function runEmbed() {
   if (hideType === "image" && !hiddenImage) return showErr("embed-err", "Please choose an image to hide.");
 
   btn.disabled = true;
-  btn.innerHTML = '<div class="spinner"></div><span>Embedding...</span>';
-
-  const form = new FormData();
-  form.append("image", coverImage);
-  form.append("password", password);
-  form.append("payload_type", hideType);
-
-  if (hideType === "text") form.append("message", message);
-  if (hideType === "file") form.append("hidden_file", hiddenFile);
-  if (hideType === "image") form.append("hidden_image", hiddenImage);
+  btn.innerHTML = '<div class="spinner"></div><span>Embedding in browser...</span>';
 
   try {
     optimizeBox.style.display = "block";
-    optimizeBox.textContent = "Compressing & embedding secret payload into image LSBs...";
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    optimizeBox.textContent = "Compressing & encrypting locally in your browser (zero upload)...";
+    await new Promise((resolve) => setTimeout(resolve, 40));
 
-    const res = await fetch("/embed", {
-      method: "POST",
-      body: form,
+    const data = await window.StegoWorkerBridge.runClientEmbed({
+      coverFile: coverImage,
+      payloadType: hideType,
+      message,
+      secretFile: hideType === "file" ? hiddenFile : hiddenImage,
+      password,
     });
-
-    const data = await res.json();
-    if (data.error) {
-      optimizeBox.style.display = "none";
-      showErr("embed-err", data.error);
-      if (typeof showActionBanner === "function") {
-        showActionBanner("Embedding Failed", data.error, "danger", 3800);
-      }
-      return;
-    }
 
     const bpc = data.bit_depth || 1;
     const bpcDesc =
@@ -61,20 +47,25 @@ async function runEmbed() {
         : "4-bit LSB encoding — maximum 4x capacity (±15 px)";
 
     optimizeBox.style.display = "block";
-    optimizeBox.textContent = `✓ Embedding completed successfully (${bpc}-bit LSB).`;
-    stegoB64 = data.stego;
+    optimizeBox.textContent = `✓ Embedding completed locally (${bpc}-bit LSB).`;
+
+    if (stegoBlobUrl && stegoBlobUrl.startsWith("blob:")) {
+      try { URL.revokeObjectURL(stegoBlobUrl); } catch (_) {}
+    }
+    const pngBlob = new Blob([data.pngBuffer], { type: "image/png" });
+    stegoBlobUrl = URL.createObjectURL(pngBlob);
+    stegoB64 = stegoBlobUrl;
 
     const coverUrl = URL.createObjectURL(coverImage);
-    const stegoUrl = "data:image/png;base64," + data.stego;
 
     document.getElementById("embed-orig").src = coverUrl;
-    document.getElementById("embed-stego").src = stegoUrl;
+    document.getElementById("embed-stego").src = stegoBlobUrl;
 
     const sliderOrig = document.getElementById("stego-slider-orig");
     const sliderStego = document.getElementById("stego-slider-stego");
     if (sliderOrig && sliderStego) {
       sliderOrig.src = coverUrl;
-      sliderStego.src = stegoUrl;
+      sliderStego.src = stegoBlobUrl;
     }
 
     const pct = ((data.bits_used / data.capacity) * 100).toFixed(2);
@@ -92,7 +83,7 @@ async function runEmbed() {
     if (typeof showActionBanner === "function") {
       showActionBanner(
         "Embedding Complete",
-        `Secret ${hideType} embedded using ${bpc}-bit LSB (${pct}% capacity used).`,
+        `Secret ${hideType} embedded locally using ${bpc}-bit LSB (${pct}% capacity used).`,
         "success",
         3500
       );
@@ -100,13 +91,17 @@ async function runEmbed() {
 
     document.getElementById("dl-btn").onclick = () => {
       const a = document.createElement("a");
-      a.href = stegoUrl;
+      a.href = stegoBlobUrl;
       a.download = "secure_stego_image.png";
       a.click();
     };
   } catch (e) {
     optimizeBox.style.display = "none";
-    showErr("embed-err", "Server error.");
+    const errMsg = e && e.message ? e.message : "Client embedding failed.";
+    showErr("embed-err", errMsg);
+    if (typeof showActionBanner === "function") {
+      showActionBanner("Embedding Failed", errMsg, "danger", 3800);
+    }
   } finally {
     btn.disabled = false;
     btn.innerHTML = "<span>🔒</span><span>Embed into image</span>";

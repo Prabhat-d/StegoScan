@@ -1,9 +1,49 @@
 /* UI interactions, file pickers, comparison slider, tab reset, and modal handlers */
 
-const ALLOWED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'tiff', 'tif']);
-const LOSSLESS_EXTS = new Set(['png', 'bmp', 'tiff', 'tif', 'webp']);
+const ALLOWED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp']);
+const LOSSLESS_EXTS = new Set(['png', 'bmp', 'webp']);
 const PNG_ONLY_EXTS = LOSSLESS_EXTS;
-const MAX_UPLOAD_MB = 100;
+
+function getDeviceUploadProfile() {
+  const mem = typeof navigator.deviceMemory === "number" ? navigator.deviceMemory : 0;
+  const cores = typeof navigator.hardwareConcurrency === "number" ? navigator.hardwareConcurrency : 4;
+  const isMobile =
+    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (window.innerWidth <= 768 && ("ontouchstart" in window || navigator.maxTouchPoints > 0));
+
+  if (isMobile || (mem > 0 && mem <= 4) || cores <= 2) {
+    return {
+      fastMB: 25,
+      fastMP: 16,
+      tierLabel: mem > 0 ? `Mobile / ${mem} GB RAM` : "Compact Device",
+    };
+  }
+  if (mem >= 8 && !isMobile) {
+    return {
+      fastMB: 100,
+      fastMP: 50,
+      tierLabel: `Workstation (${mem} GB+ RAM)`,
+    };
+  }
+  return {
+    fastMB: 50,
+    fastMP: 32,
+    tierLabel: mem > 0 ? `Desktop (${mem} GB RAM)` : "Standard Desktop",
+  };
+}
+
+function updateDeviceCapPill() {
+  const el = document.getElementById("device-cap-pill");
+  if (!el) return;
+  const p = getDeviceUploadProfile();
+  el.textContent = `Fast ≤ ${p.fastMB} MB · Override Ready`;
+  el.title = `Detected ${p.tierLabel} (max ${p.fastMP} MP fast path). Larger images prompt for optional override.`;
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", updateDeviceCapPill);
+} else {
+  updateDeviceCapPill();
+}
 
 function showFormatErrorToast(msg) {
   let toast = document.getElementById('format-error-toast');
@@ -93,6 +133,12 @@ function clearAllTabsState() {
   _revokeAndClearImg("stego-slider-orig");
   _revokeAndClearImg("stego-slider-stego");
   if (typeof stegoB64 !== "undefined") stegoB64 = null;
+  if (typeof stegoBlobUrl !== "undefined" && stegoBlobUrl) {
+    if (stegoBlobUrl.startsWith("blob:")) {
+      try { URL.revokeObjectURL(stegoBlobUrl); } catch (_) {}
+    }
+    stegoBlobUrl = null;
+  }
   const dlBtn = document.getElementById("dl-btn");
   if (dlBtn) dlBtn.onclick = null;
 
@@ -168,15 +214,9 @@ function switchTab(name, btn) {
   }
 }
 
-function previewImage(input, id) {
+function previewImage(input, id, overrideNote = null) {
   const file = input.files[0];
   if (!file) return;
-
-  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-    showToast(`Image size must be below ${MAX_UPLOAD_MB} MB`);
-    input.value = "";
-    return;
-  }
 
   if (!file.type.startsWith("image/")) {
     showToast("Please select a valid image file");
@@ -184,7 +224,12 @@ function previewImage(input, id) {
     return;
   }
 
-  showToast(`✓ ${file.name} selected (${(file.size / (1024 * 1024)).toFixed(2)} MB)`);
+  const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+  showToast(
+    overrideNote
+      ? `⚡ Override active: ${file.name} (${sizeMb} MB)`
+      : `✓ ${file.name} selected (${sizeMb} MB)`
+  );
 
   const el = document.getElementById(id);
   const wrap = document.getElementById(id + "-wrap");
@@ -194,6 +239,107 @@ function previewImage(input, id) {
   el.src = URL.createObjectURL(file);
   el.style.display = "block";
   if (wrap) wrap.style.display = "inline-block";
+}
+
+function showThresholdOverrideModal({ file, fileMb, width, height, mp, rawRamMb, profile }) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById("threshold-modal");
+    const details = document.getElementById("threshold-modal-details");
+    const proceedBtn = document.getElementById("threshold-proceed-btn");
+    const cancelBtn = document.getElementById("threshold-cancel-btn");
+    const closeBtn = document.getElementById("threshold-close-btn");
+    if (!modal || !details || !proceedBtn || !cancelBtn) {
+      resolve(true);
+      return;
+    }
+
+    details.innerHTML =
+      `<strong>File:</strong> ${file.name} (${fileMb.toFixed(1)} MB)<br>` +
+      `<strong>Resolution:</strong> ${width.toLocaleString()}×${height.toLocaleString()} px (${mp.toFixed(1)} MP · ~${rawRamMb.toFixed(0)} MB raw RGBA in RAM)<br>` +
+      `<strong>Device Fast Threshold:</strong> ≤ ${profile.fastMB} MB &amp; ≤ ${profile.fastMP} MP (<em>${profile.tierLabel}</em>)<br><br>` +
+      `Everything runs locally inside your browser (never uploaded to Vercel), so you can proceed anyway — though large pixel arrays may take longer on device memory.`;
+
+    let settled = false;
+    const cleanup = (accepted) => {
+      if (settled) return;
+      settled = true;
+      proceedBtn.onclick = null;
+      cancelBtn.onclick = null;
+      if (closeBtn) closeBtn.onclick = null;
+      modal.onclick = null;
+      document.removeEventListener("keydown", onEsc);
+      closeModal("threshold-modal");
+      resolve(accepted);
+    };
+    const onEsc = (ev) => {
+      if (ev.key === "Escape") cleanup(false);
+    };
+
+    proceedBtn.onclick = () => cleanup(true);
+    cancelBtn.onclick = () => cleanup(false);
+    if (closeBtn) closeBtn.onclick = () => cleanup(false);
+    modal.onclick = (ev) => {
+      if (ev.target === modal) cleanup(false);
+    };
+    document.addEventListener("keydown", onEsc);
+    openModal("threshold-modal");
+  });
+}
+
+async function handleImageSelection(input, { errId, previewId, allowedExts, customMsg, showCapacity }) {
+  if (!validateImageFile(input, errId, allowedExts, customMsg)) return;
+  const file = input.files && input.files[0];
+  if (!file) return;
+
+  const profile = getDeviceUploadProfile();
+  const fileMb = file.size / (1024 * 1024);
+
+  // Measure decoded dimensions before running worker so high-MP compressed PNGs are also guarded
+  const dims = await new Promise((resolve) => {
+    const tmpImg = new Image();
+    const url = URL.createObjectURL(file);
+    tmpImg.onload = () => {
+      const w = tmpImg.naturalWidth || tmpImg.width || 0;
+      const h = tmpImg.naturalHeight || tmpImg.height || 0;
+      URL.revokeObjectURL(url);
+      resolve({ w, h });
+    };
+    tmpImg.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve({ w: 0, h: 0 });
+    };
+    tmpImg.src = url;
+  });
+
+  const mp = (dims.w * dims.h) / 1e6;
+  const rawRamMb = (dims.w * dims.h * 4) / (1024 * 1024);
+  const exceeds = fileMb > profile.fastMB || (mp > 0 && mp > profile.fastMP);
+
+  let usedOverride = false;
+  if (exceeds) {
+    const approved = await showThresholdOverrideModal({
+      file,
+      fileMb,
+      width: dims.w,
+      height: dims.h,
+      mp,
+      rawRamMb,
+      profile,
+    });
+    if (!approved) {
+      input.value = "";
+      return;
+    }
+    usedOverride = true;
+  }
+
+  resetResults();
+  previewImage(input, previewId, usedOverride ? { fileMb, mp } : null);
+  if (showCapacity && dims.w > 0 && dims.h > 0) {
+    showImageCapacityDimensions(dims.w, dims.h, usedOverride, fileMb, mp, profile);
+  } else if (showCapacity) {
+    showImageCapacity(input);
+  }
 }
 
 function copyExtractedText() {
@@ -472,6 +618,18 @@ function clearHiddenImage() {
   selectedPayloadMB = 0;
 }
 
+function showImageCapacityDimensions(width, height, isOverride = false, fileMb = 0, mp = 0, profile = null) {
+  const cap1BitMB = ((width * height * 3) / 8) / (1024 * 1024);
+  const cap4BitMB = cap1BitMB * 4;
+  const box = document.getElementById("capacity-info");
+  if (!box) return;
+  box.style.display = "block";
+  const overrideTag = isOverride && profile
+    ? ` <span style="color:#f59e0b;font-weight:700;">[⚡ Override: ${fileMb.toFixed(1)} MB / ${mp.toFixed(1)} MP &gt; ${profile.fastMB} MB limit]</span>`
+    : "";
+  box.innerHTML = `ⓘ <strong>Image Specs:</strong> ${width}×${height} px | 1-bit Invisible: ~${cap1BitMB.toFixed(2)} MB · Max (4-bit): ~${cap4BitMB.toFixed(2)} MB${overrideTag}`;
+}
+
 function showImageCapacity(input) {
   const file = input.files[0];
   if (!file) return;
@@ -479,11 +637,7 @@ function showImageCapacity(input) {
   const img = new Image();
   const objUrl = URL.createObjectURL(file);
   img.onload = function () {
-    const cap1BitMB = ((img.width * img.height * 3) / 8) / (1024 * 1024);
-    const cap4BitMB = cap1BitMB * 4;
-    const box = document.getElementById("capacity-info");
-    box.style.display = "block";
-    box.innerHTML = `ⓘ <strong>Image Specs:</strong> ${img.width}×${img.height} px | 1-bit Invisible: ~${cap1BitMB.toFixed(2)} MB · Max (4-bit): ~${cap4BitMB.toFixed(2)} MB`;
+    showImageCapacityDimensions(img.width, img.height);
     URL.revokeObjectURL(objUrl);
   };
   img.src = objUrl;
@@ -663,25 +817,27 @@ const DROPZONE_CONFIGS = [
     errId:    "embed-err",
     allowedExts: ALLOWED_IMAGE_EXTS,
     customMsg: null,
-    onDrop: (input) => {
-      if (!validateImageFile(input, "embed-err")) return;
-      resetResults();
-      previewImage(input, "embed-prev");
-      showImageCapacity(input);
-    }
+    onDrop: (input) => handleImageSelection(input, {
+      errId: "embed-err",
+      previewId: "embed-prev",
+      allowedExts: ALLOWED_IMAGE_EXTS,
+      customMsg: null,
+      showCapacity: true
+    })
   },
   {
     zoneId:   "extract-drop",
     inputId:  "extract-file",
     errId:    "extract-err",
     allowedExts: PNG_ONLY_EXTS,
-    customMsg: "❌ Extract requires a lossless image (PNG/BMP/TIFF) — {ext} files use lossy compression that destroys hidden data.",
-    onDrop: (input) => {
-      if (!validateImageFile(input, "extract-err", PNG_ONLY_EXTS,
-        "❌ Extract requires a lossless image (PNG/BMP/TIFF) — {ext} files use lossy compression that destroys hidden data.")) return;
-      resetResults();
-      previewImage(input, "extract-prev");
-    }
+    customMsg: "❌ Extract requires a lossless image (PNG/BMP/WEBP) — {ext} files use lossy compression that destroys hidden data.",
+    onDrop: (input) => handleImageSelection(input, {
+      errId: "extract-err",
+      previewId: "extract-prev",
+      allowedExts: PNG_ONLY_EXTS,
+      customMsg: "❌ Extract requires a lossless image (PNG/BMP/WEBP) — {ext} files use lossy compression that destroys hidden data.",
+      showCapacity: false
+    })
   },
   {
     zoneId:   "detect-drop",
@@ -689,11 +845,13 @@ const DROPZONE_CONFIGS = [
     errId:    "detect-err",
     allowedExts: ALLOWED_IMAGE_EXTS,
     customMsg: null,
-    onDrop: (input) => {
-      if (!validateImageFile(input, "detect-err")) return;
-      resetResults();
-      previewImage(input, "detect-prev");
-    }
+    onDrop: (input) => handleImageSelection(input, {
+      errId: "detect-err",
+      previewId: "detect-prev",
+      allowedExts: ALLOWED_IMAGE_EXTS,
+      customMsg: null,
+      showCapacity: false
+    })
   }
 ];
 

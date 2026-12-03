@@ -98,18 +98,18 @@ class="nav-logo"
             </div>
             <div class="status-pill blue">
               <span class="pill-icon">🛡️</span>
-              <span class="pill-title">Security Guard:</span>
-              <span class="pill-val">In-RAM Guard</span>
+              <span class="pill-title">Privacy Guard:</span>
+              <span class="pill-val">100% In-Browser WebCrypto</span>
             </div>
             <div class="status-pill purple">
               <span class="pill-icon">🖼️</span>
               <span class="pill-title">Supported Formats:</span>
-              <span class="pill-val">PNG / JPG / BMP</span>
+              <span class="pill-val">PNG · JPG · WEBP · BMP</span>
             </div>
             <div class="status-pill amber">
               <span class="pill-icon">⚡</span>
-              <span class="pill-title">Max Capacity:</span>
-              <span class="pill-val">Up to 100 MB (Local)</span>
+              <span class="pill-title">Device Limit:</span>
+              <span class="pill-val" id="device-cap-pill">Auto (Device Tier + Override)</span>
             </div>
           </div>
         </div>
@@ -175,12 +175,7 @@ class="nav-logo"
                 type="file"
                 id="embed-file"
                 accept="image/*"
-                onchange="
-                  if (!validateImageFile(this, 'embed-err')) return;
-                  resetResults();
-                  previewImage(this, 'embed-prev');
-                  showImageCapacity(this);
-                "
+                onchange="handleImageSelection(this, { errId: 'embed-err', previewId: 'embed-prev', allowedExts: ALLOWED_IMAGE_EXTS, customMsg: null, showCapacity: true })"
               />
               <div class="dz-icon">🖼️</div>
               <div class="dz-title">Drop your image here</div>
@@ -526,13 +521,8 @@ class="nav-logo"
               <input
                 type="file"
                 id="extract-file"
-                accept=".png,.bmp,.tif,.tiff,.webp"
-                onchange="
-                  if (!validateImageFile(this, 'extract-err', PNG_ONLY_EXTS,
-                    '❌ Extract requires a lossless image (PNG/BMP/TIFF) — {ext} files use lossy compression that destroys hidden data.')) return;
-                  resetResults();
-                  previewImage(this, 'extract-prev');
-                "
+                accept=".png,.bmp,.webp"
+                onchange="handleImageSelection(this, { errId: 'extract-err', previewId: 'extract-prev', allowedExts: PNG_ONLY_EXTS, customMsg: '❌ Extract requires a lossless image (PNG/BMP/WEBP) — {ext} files use lossy compression that destroys hidden data.', showCapacity: false })"
               />
               <div class="dz-icon">🔍</div>
               <div class="dz-title">Drop the stego image here</div>
@@ -639,11 +629,7 @@ class="nav-logo"
                 type="file"
                 id="detect-file"
                 accept="image/*"
-                onchange="
-                  if (!validateImageFile(this, 'detect-err')) return;
-                  resetResults();
-                  previewImage(this, 'detect-prev');
-                "
+                onchange="handleImageSelection(this, { errId: 'detect-err', previewId: 'detect-prev', allowedExts: ALLOWED_IMAGE_EXTS, customMsg: null, showCapacity: false })"
               />
               <div class="dz-icon">📊</div>
               <div class="dz-title">Drop image for analysis</div>
@@ -1641,11 +1627,11 @@ class="nav-logo"
         </div>
         <div class="modal-body">
           <h4>1. Embedding Secret Data</h4>
-          <p>Select a cover image (up to 100 MB locally) and choose your payload type (Text, File, or Image). Payloads are zlib-compressed and packed in binary without Base64 bloat, using adaptive 1-bit, 2-bit, or 4-bit LSB depth. Optional passwords use PBKDF2-HMAC-SHA256 key derivation with authenticated AES-256-GCM encryption.</p>
+          <p>Select a cover image (automatically tuned to your device's fast memory threshold, with optional override for oversized images) and choose your payload type (Text, File, or Image). Payloads are zlib-compressed and packed in binary without Base64 bloat, using adaptive 1-bit, 2-bit, or 4-bit LSB depth. Optional passwords use PBKDF2-HMAC-SHA256 key derivation with authenticated AES-256-GCM encryption directly inside your browser.</p>
           <h4>2. Extracting Hidden Data</h4>
-          <p>Upload a lossless stego image (PNG/BMP) created by StegoScan. Multi-bit depths (1/2/4-bit) and AES-256-GCM verification are handled automatically.</p>
+          <p>Upload a lossless stego image (PNG/BMP/WEBP) created by StegoScan. Multi-bit depths (1/2/4-bit) and AES-256-GCM verification run locally with zero server upload.</p>
           <h4>3. Detecting Steganography</h4>
-          <p>Upload any image (Camera, AI, Web, Screenshot) to run the Forensic Ensemble: Fridrich RS Steganalysis, Dumitrescu Sample Pairs Analysis (SPA), Weighted Stego (WS), Flat-Tone Anomaly Checks, and Structural/Sliding PoV analysis.</p>
+          <p>Upload any image (Camera, AI, Web, Screenshot) to run the Forensic Ensemble in a background Web Worker: Fridrich RS Steganalysis, Dumitrescu Sample Pairs Analysis (SPA), Weighted Stego (WS), Flat-Tone Anomaly Checks, and Structural/Sliding PoV analysis.</p>
         </div>
       </div>
     </div>
@@ -1711,14 +1697,36 @@ class="nav-logo"
       </div>
     </div>
 
+    <!-- 6. Device Threshold Override Modal -->
+    <div id="threshold-modal" class="modal-overlay">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title">⚡ Large Image Threshold Notice</div>
+          <button type="button" id="threshold-close-btn" class="modal-close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p id="threshold-modal-details" style="line-height: 1.65; margin-bottom: 18px;"></p>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end;">
+            <button type="button" id="threshold-cancel-btn" class="btn" style="background: var(--bg2); border: 1px solid var(--border2); color: var(--text1); padding: 10px 18px; border-radius: 10px; cursor: pointer;">
+              Choose Smaller Image
+            </button>
+            <button type="button" id="threshold-proceed-btn" class="btn btn-primary" style="padding: 10px 18px; border-radius: 10px; cursor: pointer;">
+              ⚡ Process Beyond Limit
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="toast"></div>
 
-    <!-- Scripts (split by feature — see /js). Order matters: background.js
-         declares shared state (selectedPayloadMB) used by ui.js/embed.js -->
+    <!-- Scripts (split by feature — see /js). Client-side Option C runs all PNG/Crypto/Forensics in Web Worker. -->
+    <script src="{{ url_for('static', filename='vendor/pako.min.js') }}?v=1.0"></script>
+    <script src="{{ url_for('static', filename='js/client/worker_bridge.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/background.js') }}?v=6.0"></script>
-    <script src="{{ url_for('static', filename='js/ui.js') }}?v=14.0"></script>
-    <script src="{{ url_for('static', filename='js/embed.js') }}?v=8.0"></script>
-    <script src="{{ url_for('static', filename='js/extract.js') }}?v=8.0"></script>
-    <script src="{{ url_for('static', filename='js/detect.js') }}?v=12.0"></script>
+    <script src="{{ url_for('static', filename='js/ui.js') }}?v=15.0"></script>
+    <script src="{{ url_for('static', filename='js/embed.js') }}?v=9.0"></script>
+    <script src="{{ url_for('static', filename='js/extract.js') }}?v=9.0"></script>
+    <script src="{{ url_for('static', filename='js/detect.js') }}?v=13.0"></script>
   </body>
 </html>

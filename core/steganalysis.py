@@ -258,34 +258,148 @@ def chi_pair_analysis(flat: np.ndarray):
     return stat, float(p_exact), float(stat / df)
 
 
-def sliding_window_chi_analysis(raw_flat: np.ndarray, window_size: int = 4096, max_windows: int = 16):
+def _ws_1d_head(seq: np.ndarray):
+    """1D Weighted Stego estimator on a sequential head strip."""
+    if seq.size < 256:
+        return 0.0, False
+    img = seq.astype(np.float64)
+    lt, c, rt = img[:-2], img[1:-1], img[2:]
+    pred = 0.5 * (lt + rt)
+    flipped = (c.astype(np.int32) ^ 1).astype(np.float64)
+    vmin = np.minimum(c, np.minimum(lt, rt))
+    vmax = np.maximum(c, np.maximum(lt, rt))
+    ptp = vmax - vmin
+    sm = (vmin > 1) & (vmax < 254) & (ptp > 0) & (ptp <= 40)
+    if int(np.sum(sm)) < 100 or float(np.mean(sm)) < 0.05:
+        return 0.0, False
+    var = 0.5 * ((lt - pred) ** 2 + (rt - pred) ** 2)
+    w = 1.0 / (5.0 + var)
+    wm, cm, fm, pm = w[sm], c[sm], flipped[sm], pred[sm]
+    den = float(np.sum(wm * ((cm - fm) ** 2)))
+    if den < 1e-6:
+        return 0.0, False
+    beta = float(np.sum(wm * (cm - fm) * (cm - pm))) / den
+    return float(np.clip(2.0 * beta, 0.0, 1.0)), True
+
+
+def _spa_1d_head(seq: np.ndarray):
+    """1D Sample Pairs Analysis estimator on a sequential head strip."""
+    if seq.size < 512:
+        return 0.0, False
+    u = seq[:-1].astype(np.int32)
+    v = seq[1:].astype(np.int32)
+    diff = np.abs(u - v)
+    nat = (diff > 0) & (diff <= 30) & (u > 1) & (u < 254) & (v > 1) & (v < 254)
+    if int(np.sum(nat)) < 150 or float(np.mean(nat)) < 0.05:
+        return 0.0, False
+    mask = (u > 1) & (u < 254) & (v > 1) & (v < 254) & (diff <= 40)
+    u, v = u[mask], v[mask]
+    if u.size < 200:
+        return 0.0, False
+    P = float(u.size)
+    Z = float(np.sum(u == v))
+    W = float(np.sum(((u >> 1) == (v >> 1)) & (u != v)))
+    X = float(np.sum(((v % 2 == 0) & (u < v)) | ((v % 2 == 1) & (u > v))))
+    Y = float(np.sum(((v % 2 == 0) & (u > v)) | ((v % 2 == 1) & (u < v))))
+    a = 0.5 * (W + Z)
+    b = 2.0 * X - P
+    c = Y - X
+    if abs(a) < 1e-10:
+        return 0.0, False
+    disc = b * b - 4.0 * a * c
+    if disc < 0:
+        return 0.0, False
+    r1 = (-b + np.sqrt(disc)) / (2.0 * a)
+    r2 = (-b - np.sqrt(disc)) / (2.0 * a)
+    valid = [r for r in (r1, r2) if -0.25 <= r <= 1.35]
+    if not valid:
+        return 0.0, False
+    return float(np.clip(min(valid, key=abs), 0.0, 1.0)), True
+
+
+def sliding_window_chi_analysis(arr_or_flat: np.ndarray, window_size: int = 4096, max_windows: int = 16):
     """
-    Westfeld-style progressive scanline check comparing head windows against the image tail.
-    Detects localized sequential LSB payloads where head pairs equalize (chi/df ~ 1.0)
-    while tail pairs maintain natural gradient imbalance (chi/df >= 2.5).
+    Westfeld-style progressive scanline check comparing byte-0 head against image tail,
+    confirmed by local 1D WS/SPA LSB-pair disruption or flat-top transition scrambling
+    so natural blurry sky/bokeh never triggers a false cliff.
     """
+    raw_flat = arr_or_flat.reshape(-1)
     if raw_flat.size < window_size * 4:
         return False, 0.0, 0.0
 
-    head_ratios = []
-    for i in range(min(4, max_windows)):
-        chunk = raw_flat[i * window_size:(i + 1) * window_size]
-        _, p_val, ratio = chi_pair_analysis(chunk)
-        if ratio < 900:
-            head_ratios.append((ratio, p_val))
+    n_triplets = raw_flat.size // 3
+    pix_view = raw_flat[:n_triplets * 3].reshape(n_triplets, 3)
 
-    # Tail reference from bottom 25% of image
+    # Branch 1: Solid/flat-top sequential LSB cliff (where df < 6 makes PoV Chi return 999)
+    n_pix_head = min(n_triplets, 1365)
+    if n_pix_head >= 512:
+        head_tot, head_dirty = 0, 0
+        tail_tot, tail_dirty = 0, 0
+        tail_start_px = int(n_triplets * 0.65)
+        for c in range(3):
+            ch_flat = pix_view[:, c]
+            h_seg = ch_flat[:n_pix_head]
+            nb = len(h_seg) // 64
+            if nb >= 4:
+                msb = (h_seg[:nb * 64] >> 1).reshape(nb, 64)
+                lsb = (h_seg[:nb * 64] & 1).reshape(nb, 64)
+                cm = np.all(msb == msb[:, :1], axis=1)
+                head_tot += int(np.sum(cm))
+                if np.any(cm):
+                    tr = np.sum(lsb[cm][:, 1:] != lsb[cm][:, :-1], axis=1)
+                    head_dirty += int(np.sum((tr >= 18) & (tr <= 46)))
+            t_seg = ch_flat[tail_start_px:min(len(ch_flat), tail_start_px + 4096)]
+            nbt = len(t_seg) // 64
+            if nbt >= 4:
+                msb_t = (t_seg[:nbt * 64] >> 1).reshape(nbt, 64)
+                lsb_t = (t_seg[:nbt * 64] & 1).reshape(nbt, 64)
+                cmt = np.all(msb_t == msb_t[:, :1], axis=1)
+                tail_tot += int(np.sum(cmt))
+                if np.any(cmt):
+                    trt = np.sum(lsb_t[cmt][:, 1:] != lsb_t[cmt][:, :-1], axis=1)
+                    tail_dirty += int(np.sum((trt >= 3) & (trt <= 48)))
+        if head_tot >= 12 and (head_dirty / head_tot) >= 0.70:
+            if tail_tot < 8 or (tail_dirty / tail_tot) <= 0.15:
+                return True, 1.0, 99.0
+
+    # Branch 2: Offset-0 Chi-Square PoV cliff + head spatial LSB disruption confirmation
+    _, p0, r0 = chi_pair_analysis(raw_flat[:window_size])
+    if r0 >= 900 or r0 > 1.38 or p0 < 0.03:
+        return False, float(r0 if r0 < 900 else 0.0), 0.0
+
     tail_start = max(window_size * 4, int(raw_flat.size * 0.75))
     tail_chunk = raw_flat[tail_start:min(raw_flat.size, tail_start + window_size * 4)]
     _, _, tail_ratio = chi_pair_analysis(tail_chunk)
 
-    if not head_ratios or tail_ratio >= 900 or tail_ratio < 2.5:
-        return False, 0.0, tail_ratio
+    if tail_ratio >= 900 or tail_ratio < 2.5 or (tail_ratio / max(r0, 0.1)) < 2.4:
+        return False, float(r0), float(tail_ratio)
 
-    min_head_ratio, best_head_p = min(head_ratios, key=lambda x: x[0])
-    # Clear structural cliff: equalized head (chi/df <= 1.25 and p >= 0.12) vs strong natural tail
-    cliff_detected = (min_head_ratio <= 1.25 and best_head_p >= 0.12 and (tail_ratio / max(min_head_ratio, 0.1)) >= 2.4)
-    return bool(cliff_detected), float(min_head_ratio), float(tail_ratio)
+    head_ests = []
+    for c in range(3):
+        sub = pix_view[:n_pix_head, c]
+        wv, wok = _ws_1d_head(sub)
+        sv, sok = _spa_1d_head(sub)
+        if wok and sok:
+            head_ests.append(0.5 * (wv + sv))
+        elif wok:
+            head_ests.append(wv)
+        elif sok:
+            head_ests.append(sv)
+
+    head_blocks = raw_flat[:window_size]
+    nb = len(head_blocks) // 64
+    hb_msb = (head_blocks[:nb * 64] >> 1).reshape(nb, 64)
+    hb_lsb = (head_blocks[:nb * 64] & 1).reshape(nb, 64)
+    c_mask = np.all(hb_msb == hb_msb[:, :1], axis=1)
+    head_flat_dirty = 0
+    head_flat_tot = int(np.sum(c_mask))
+    if head_flat_tot >= 4:
+        tr = np.sum(hb_lsb[c_mask][:, 1:] != hb_lsb[c_mask][:, :-1], axis=1)
+        head_flat_dirty = int(np.sum((tr >= 15) & (tr <= 48)))
+
+    est_ok = (len(head_ests) >= 2 and float(np.median(head_ests)) >= 0.45) or (len(head_ests) == 1 and head_ests[0] >= 0.55)
+    flat_head_ok = (head_flat_tot >= 4 and (head_flat_dirty / head_flat_tot) >= 0.50)
+    return bool(est_ok or flat_head_ok), float(r0), float(tail_ratio)
 
 
 def lsb_balance(channel: np.ndarray):

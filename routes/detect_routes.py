@@ -44,6 +44,13 @@ def detect():
             friendly = ext.upper() if ext else 'Unknown'
             return jsonify({'error': f'Unsupported file format: {friendly}. Please upload a PNG, JPG, WEBP, or BMP image.'}), 400
 
+        file.seek(0)
+        hdr = file.read(16)
+        file.seek(0)
+        is_lossy_dct = (hdr[:2] == b'\xff\xd8') or (
+            hdr[:4] == b'RIFF' and hdr[8:12] == b'WEBP' and hdr[12:16] == b'VP8 '
+        )
+
         try:
             img = Image.open(file)
             img.verify()
@@ -52,19 +59,25 @@ def detect():
         except Exception:
             return jsonify({'error': 'Could not read the image. The file may be corrupt or not a valid image.'}), 400
 
+        if (img.format or '').upper() == 'JPEG':
+            is_lossy_dct = True
+
         img = ImageOps.exif_transpose(img)
         img_rgb = img.convert("RGB")
         arr = np.array(img_rgb)
 
         raw_flat = arr.flatten()
         warning = ""
-        if ext in {'jpg', 'jpeg'}:
-            warning = "Note: JPG/JPEG uses lossy compression. Spatial LSB payloads cannot survive JPEG re-encoding unless embedded after compression or saved losslessly."
+        if ext in {'jpg', 'jpeg'} or is_lossy_dct:
+            warning = "Note: Lossy JPEG/WebP compression destroys spatial LSB payloads during encoding. Structural payloads and extreme anomalies are still scanned."
 
         # 1. Native-Resolution Head Probes (never strided!)
         signature_detected, sig_type, payload_meta = probe_signature(raw_flat)
         seq_hit, seq_msg, seq_meta = structural_head_probe(raw_flat)
-        cliff_hit, cliff_head_chi, cliff_tail_chi = sliding_window_chi_analysis(raw_flat)
+        if not is_lossy_dct:
+            cliff_hit, cliff_head_chi, cliff_tail_chi = sliding_window_chi_analysis(arr)
+        else:
+            cliff_hit, cliff_head_chi, cliff_tail_chi = False, 0.0, 0.0
 
         # 2. Contiguous Spatial Sampling (preserves 1:1 adjacent pixels for RS, SPA, WS, Chi-Square)
         calc_arr = contiguous_sample(arr, target_pixels=360000)
@@ -96,13 +109,18 @@ def detect():
         if chi_p_comb > chi_p:
             chi_stat, chi_p, chi_ratio = chi_stat_comb, chi_p_comb, chi_ratio_comb
 
+        # 5. Flat-Region / Document / Screenshot LSB Anomaly Check
+        flat_ratio, flat_dirty, flat_const = flat_region_lsb_anomaly(calc_arr)
+        zero_frac = float(np.mean([np.mean(ch[:, 1:] == ch[:, :-1]) for ch in (R, G, B)]))
+        n_total_px = int(arr.shape[0] * arr.shape[1])
+
         # 4. Multi-Estimator Statistical Ensemble (RS + SPA + WS) with Per-Channel Consensus
         channel_agreements = []
         rs_vals, spa_vals, ws_vals = [], [], []
         for ch in (R, G, B):
             # Adaptive noise-floor calibration based on median adjacent pixel step
             grad_med = float(np.median(np.abs(ch[:, 1:].astype(np.int32) - ch[:, :-1].astype(np.int32))))
-            thresh = 0.080 if grad_med >= 8.0 else 0.045
+            thresh = 0.080 if grad_med >= 5.0 else 0.045
 
             rv, rf = rs_steganalysis(ch)
             sv, sf = sample_pairs_analysis(ch)
@@ -112,20 +130,36 @@ def detect():
             spa_vals.append(sv if sf else 0.0)
             ws_vals.append(wv if wf else 0.0)
 
+            if is_lossy_dct:
+                if rf and sf and wf and min(rv, sv, wv) >= 0.20:
+                    med_c = float(np.median([rv, sv, wv]))
+                    ch_score = int(min(100, 45 + med_c * 140))
+                    channel_agreements.append((ch_score, med_c, grad_med))
+                continue
+
+            if (zero_frac >= 0.45 or grad_med == 0.0) and flat_const >= 50 and flat_ratio < 0.14:
+                continue
+
+            if n_total_px < 50000 and not (rf and sf and wf and min(rv, sv, wv) >= 0.08):
+                continue
+
             active_c = [v for v, ok in ((rv, rf), (sv, sf), (wv, wf)) if ok]
             if len(active_c) >= 2:
                 above_t = sum(1 for v in active_c if v >= thresh)
                 if above_t >= 2:
+                    s_act = sorted(active_c, reverse=True)
+                    if s_act[0] > 0.50 and s_act[1] < 0.08 and (len(s_act) < 3 or s_act[2] < 0.05):
+                        continue
                     med_c = float(np.median(active_c))
                     ch_score = int(min(100, 45 + med_c * 140))
-                    channel_agreements.append((ch_score, med_c))
+                    channel_agreements.append((ch_score, med_c, grad_med))
+
+        if len(channel_agreements) == 1 and channel_agreements[0][2] >= 5.0 and channel_agreements[0][1] < 0.16:
+            channel_agreements = []
 
         rs_max = float(max(rs_vals)) if rs_vals else 0.0
         spa_max = float(max(spa_vals)) if spa_vals else 0.0
         ws_max = float(max(ws_vals)) if ws_vals else 0.0
-
-        # 5. Flat-Region / Document / Screenshot LSB Anomaly Check
-        flat_ratio, flat_dirty, flat_const = flat_region_lsb_anomaly(calc_arr)
 
         # 6. Ensemble Payload Ratio & Confidence Scoring
         score = 0
@@ -133,7 +167,7 @@ def detect():
         est_payload_ratio = 0.0
 
         if channel_agreements:
-            best_sc, best_ratio = max(channel_agreements, key=lambda x: x[0])
+            best_sc, best_ratio, _ = max(channel_agreements, key=lambda x: x[0])
             score = max(score, best_sc)
             est_payload_ratio = max(est_payload_ratio, best_ratio)
             est_kb_stat = (arr.size / 8.0 * best_ratio) / 1024.0
@@ -142,7 +176,7 @@ def detect():
                 f"hidden payload estimated at ~{best_ratio*100:.1f}% of capacity (~{est_kb_stat:.1f} KB)"
             )
 
-        if flat_ratio >= 0.03 and flat_dirty >= 10:
+        if not is_lossy_dct and flat_ratio >= 0.14 and flat_dirty >= 25:
             score = max(score, 85)
             est_payload_ratio = max(est_payload_ratio, min(1.0, flat_ratio * 0.25))
             reasons.append(
@@ -191,7 +225,7 @@ def detect():
                 payload_meta["encryption"] = "External / Headerless Sequential LSB"
                 payload_meta["content_type"] = seq_meta.get("type", "Headerless Sequential Data")
                 payload_meta["exact_size_bytes"] = seq_meta.get("bytes")
-            elif flat_ratio >= 0.03 and flat_dirty >= 10:
+            elif not is_lossy_dct and flat_ratio >= 0.14 and flat_dirty >= 25:
                 payload_meta["encryption"] = "Headerless / PRNG Scattered LSB"
                 payload_meta["content_type"] = "Hidden LSB Stream in Flat/Graphic Image"
             else:
