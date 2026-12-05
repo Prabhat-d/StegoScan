@@ -6,24 +6,40 @@ from email.message import EmailMessage
 
 def _smtp_config():
     email = os.environ.get("SMTP_EMAIL", "").strip()
+    username = os.environ.get("SMTP_USERNAME", "").strip() or email
     app_pw = os.environ.get("SMTP_APP_PASSWORD", "").replace(" ", "").strip()
     host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+    from_name = os.environ.get("SMTP_FROM_NAME", "StegoScan Security").strip() or "StegoScan Security"
     try:
         port = int(os.environ.get("SMTP_PORT", "465").strip() or "465")
     except ValueError:
         port = 465
-    return email, app_pw, host, port
+    return email, username, app_pw, host, port, from_name
 
 
 def is_smtp_configured() -> bool:
-    email, app_pw, _, _ = _smtp_config()
-    return bool(email and "@" in email and app_pw and len(app_pw) >= 8)
+    email, username, app_pw, _, _, _ = _smtp_config()
+    return bool(email and "@" in email and username and app_pw and len(app_pw) >= 8)
+
+
+def _send_smtp_message(smtp_host: str, smtp_port: int, use_ssl: bool, smtp_user: str, app_pw: str, msg: EmailMessage):
+    if use_ssl:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=12) as srv:
+            srv.login(smtp_user, app_pw)
+            srv.send_message(msg)
+        return
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as srv:
+        srv.ehlo()
+        srv.starttls()
+        srv.ehlo()
+        srv.login(smtp_user, app_pw)
+        srv.send_message(msg)
 
 
 def send_signup_otp_email(to_email: str, name: str, otp_code: str, expires_minutes: int = 10):
     """Send a crisp 6-digit verification code synchronously via SMTP SSL/TLS."""
-    sender_email, app_pw, smtp_host, smtp_port = _smtp_config()
-    if not sender_email or not app_pw:
+    sender_email, smtp_user, app_pw, smtp_host, smtp_port, from_name = _smtp_config()
+    if not sender_email or not smtp_user or not app_pw:
         raise RuntimeError("Email verification service (SMTP_EMAIL / SMTP_APP_PASSWORD) is not configured.")
 
     safe_name = html.escape((name or "User").strip() or "User")
@@ -31,7 +47,7 @@ def send_signup_otp_email(to_email: str, name: str, otp_code: str, expires_minut
 
     msg = EmailMessage()
     msg["Subject"] = f"{otp_code} is your StegoScan verification code"
-    msg["From"] = f"StegoScan Security <{sender_email}>"
+    msg["From"] = f"{from_name} <{sender_email}>"
     msg["To"] = to_email
     msg.set_content(
         f"Hi {name or 'there'},\n\n"
@@ -64,25 +80,11 @@ def send_signup_otp_email(to_email: str, name: str, otp_code: str, expires_minut
     )
 
     try:
-        if smtp_port == 465:
-            with smtplib.SMTP_SSL(smtp_host, 465, timeout=12) as srv:
-                srv.login(sender_email, app_pw)
-                srv.send_message(msg)
-                return
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as srv:
-            srv.ehlo()
-            srv.starttls()
-            srv.ehlo()
-            srv.login(sender_email, app_pw)
-            srv.send_message(msg)
-            return
+        _send_smtp_message(smtp_host, smtp_port, smtp_port == 465, smtp_user, app_pw, msg)
     except smtplib.SMTPAuthenticationError:
-        raise RuntimeError("SMTP authentication failed — verify SMTP_EMAIL and SMTP_APP_PASSWORD.")
+        raise RuntimeError("SMTP authentication failed — verify SMTP_EMAIL, SMTP_USERNAME, and SMTP_APP_PASSWORD.")
     except Exception:
+        if smtp_port == 587:
+            raise
         # Clean fallback to STARTTLS port 587 if port 465 fails
-        with smtplib.SMTP(smtp_host, 587, timeout=12) as srv:
-            srv.ehlo()
-            srv.starttls()
-            srv.ehlo()
-            srv.login(sender_email, app_pw)
-            srv.send_message(msg)
+        _send_smtp_message(smtp_host, 587, False, smtp_user, app_pw, msg)
