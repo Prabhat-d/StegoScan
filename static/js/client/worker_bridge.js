@@ -13,7 +13,7 @@
     if (typeof Worker === "undefined") {
       throw new Error("Web Workers are not supported in this browser.");
     }
-    _worker = new Worker("/static/js/client/worker.js?v=1.1");
+    _worker = new Worker("/static/js/client/worker.js?v=1.2");
     _worker.onmessage = function (e) {
       const { id, ok, result, error } = e.data || {};
       const entry = _pending.get(id);

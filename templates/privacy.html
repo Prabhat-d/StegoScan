@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StegoScan — Privacy Policy</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}?v=5.0" />
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='images/logo.png') }}" />
+  </head>
+  <body style="padding: 36px 20px; max-width: 780px; margin: 0 auto; line-height: 1.7; color: var(--text2);">
+    <h1 style="color: #fff; margin-bottom: 12px;">StegoScan Privacy Policy</h1>
+    <p><strong>Effective Date:</strong> December 2026</p>
+    <p>
+      StegoScan performs LSB steganography embedding, extraction, and forensic inspection directly inside your browser using
+      local Web Workers and WebCrypto.
+    </p>
+    <h3 style="color: #fff; margin-top: 24px;">Account Authentication</h3>
+    <p>
+      When you sign up with Email/Password or sign in via Google OAuth 2.0, StegoScan stores only your display name,
+      verified email address, optional Google avatar URL, and hashed credentials in MongoDB strictly to keep your
+      account and history isolated from other users.
+    </p>
+    <h3 style="color: #fff; margin-top: 24px;">Lifetime History & Cloud File Storage</h3>
+    <p>
+      When signed in, each embed, extract, or detect operation records a private user-scoped summary in MongoDB and stores
+      your lossless PNG file inside a private user directory in Supabase Storage so you can view and re-download your files
+      across devices. Passwords used to encrypt embedded stego payloads are never logged or saved on our servers.
+      You may delete any stored history entry and its cloud file at any time from the History panel.
+    </p>
+    <p style="margin-top: 28px;">
+      <a href="/" style="color: var(--accent2); text-decoration: none; font-weight: 600;">← Return to StegoScan</a>
+    </p>
+  </body>
+</html>

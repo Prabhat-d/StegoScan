@@ -35,6 +35,10 @@
       href="{{ url_for('static', filename='css/misc.css') }}?v=10.0"
     />
     <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.0"
+    />
+    <link
       rel="icon"
       type="image/png"
       href="{{ url_for('static', filename='images/logo.png') }}"
@@ -66,6 +70,20 @@ class="nav-logo"
 
     <div class="header-badge">
         ● SYSTEM ONLINE
+    </div>
+
+    <div class="auth-header-slot">
+      <div id="hdr-auth-logged-out" style="display:inline-flex;align-items:center;gap:6px;">
+        <button type="button" class="auth-btn-hdr" id="auth-open-btn" onclick="StegoAuth.openModal('login')">
+          <span>👤</span><span>Sign In</span>
+        </button>
+      </div>
+      <div id="hdr-auth-logged-in" class="user-pill-wrap" style="display:none;">
+        <img id="hdr-user-avatar" class="user-avatar-img" alt="User avatar" style="display:none;" />
+        <div id="hdr-user-initial" class="user-avatar-fallback">U</div>
+        <span id="hdr-user-name" class="user-pill-name">User</span>
+        <button type="button" class="user-logout-btn" onclick="StegoAuth.logout()">Logout</button>
+      </div>
     </div>
 
 </div>
@@ -136,6 +154,10 @@ class="nav-logo"
                 <span class="option-icon">📊</span>
                 <span class="option-text">Detect Steganography</span>
               </div>
+              <div class="custom-dropdown-option" id="opt-history" onclick="selectMobileTool('history', '🕒', 'Lifetime History', event)">
+                <span class="option-icon">🕒</span>
+                <span class="option-text">Lifetime History</span>
+              </div>
             </div>
           </div>
         </div>
@@ -152,6 +174,11 @@ class="nav-logo"
           <button class="tab-btn" onclick="switchTab('detect', this)">
             <div class="tab-icon">📊</div>
             Detect Steganography
+          </button>
+          <button class="tab-btn" onclick="switchTab('history', this)">
+            <div class="tab-icon">🕒</div>
+            History
+            <span class="tab-count-badge" id="tab-history-count" style="display:none;">0</span>
           </button>
         </div>
       </div>
@@ -1544,6 +1571,88 @@ class="nav-logo"
             </div><!-- END METADATA VIEW -->
           </div>
         </div>
+
+        <!-- HISTORY PANEL -->
+        <div class="panel" id="panel-history">
+          <div class="panel-header">
+            <div class="panel-title">Lifetime Image History</div>
+            <div class="panel-desc">
+              Your private, cross-device archive of Embedded, Extracted, and Detected images — isolated strictly per account.
+            </div>
+          </div>
+
+          <div id="history-guest-gate" class="history-empty-box">
+            <div style="font-size: 36px; margin-bottom: 10px;">🔐</div>
+            <h3 style="color: #fff; font-size: 18px; margin-bottom: 8px;">Sign in to access your Lifetime History</h3>
+            <p style="max-width: 480px; margin: 0 auto 18px; font-size: 13.5px; line-height: 1.6;">
+              Every logged-in user gets an isolated private vault synced with MongoDB and Supabase Storage so you can view, filter, re-download full lossless PNGs, and inspect past results from any device.
+            </p>
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+              <button type="button" class="btn btn-primary" style="width:auto;padding:11px 22px;" onclick="StegoAuth.openModal('login')">
+                👤 Sign In / Sign Up
+              </button>
+              <button type="button" class="google-oauth-btn" style="width:auto;padding:11px 20px;" onclick="StegoAuth.startGoogleLogin('history')">
+                <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                  <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.6 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+                  <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.1 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+                  <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+                  <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C41 35.5 44 30.2 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+                </svg>
+                <span>Continue with Google</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="history-authed-area" style="display: none;">
+            <div class="history-storage-bar">
+              <div>
+                <strong style="color:#fff;">Account:</strong>
+                <span id="history-user-label">—</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <span id="history-storage-used" style="font-family:var(--mono);color:var(--accent3);">—</span>
+                <button type="button" class="h-act-btn" style="padding:5px 12px;min-height:30px;" onclick="StegoHistory.loadHistory()">↻ Refresh</button>
+              </div>
+            </div>
+
+            <div class="history-top-bar">
+              <div class="history-filter-row">
+                <button type="button" class="history-filter-btn active" onclick="StegoHistory.setFilter('all', this)">
+                  All <span id="hcount-all">(0)</span>
+                </button>
+                <button type="button" class="history-filter-btn" onclick="StegoHistory.setFilter('embed', this)">
+                  🔒 Embedded <span id="hcount-embed">(0)</span>
+                </button>
+                <button type="button" class="history-filter-btn" onclick="StegoHistory.setFilter('extract', this)">
+                  🔍 Extracted <span id="hcount-extract">(0)</span>
+                </button>
+                <button type="button" class="history-filter-btn" onclick="StegoHistory.setFilter('detect', this)">
+                  📊 Detected <span id="hcount-detect">(0)</span>
+                </button>
+              </div>
+              <div class="history-tools-right">
+                <input
+                  type="search"
+                  id="history-search"
+                  class="history-search-input"
+                  placeholder="Search filename..."
+                  oninput="StegoHistory.onSearchInput()"
+                />
+              </div>
+            </div>
+
+            <div id="history-loading" style="display:none;text-align:center;padding:18px;color:var(--text2);font-size:13px;">
+              Loading your lifetime history...
+            </div>
+
+            <div class="history-grid" id="history-grid"></div>
+
+            <div class="history-empty-box" id="history-empty" style="display:none;">
+              <div style="font-size: 32px; margin-bottom: 8px;">🖼️</div>
+              <p style="margin: 0; font-size: 14px;">No matching history entries yet. Run Embed, Extract, or Detect while signed in to save them automatically.</p>
+            </div>
+          </div>
+        </div>
       </main>
 
       <footer class="site-footer">
@@ -1577,6 +1686,7 @@ class="nav-logo"
               <li><a href="#" onclick="switchTab('embed', this); window.scrollTo({top: 300, behavior:'smooth'}); return false;">Embed Payload</a></li>
               <li><a href="#" onclick="switchTab('extract', this); window.scrollTo({top: 300, behavior:'smooth'}); return false;">Extract Payload</a></li>
               <li><a href="#" onclick="switchTab('detect', this); window.scrollTo({top: 300, behavior:'smooth'}); return false;">Forensic Detector</a></li>
+              <li><a href="#" onclick="switchTab('history', this); window.scrollTo({top: 300, behavior:'smooth'}); return false;">Lifetime History</a></li>
             </ul>
           </div>
 
@@ -1718,15 +1828,70 @@ class="nav-logo"
       </div>
     </div>
 
+    <!-- 7. User Authentication Modal (Google OAuth + Email/Password) -->
+    <div id="auth-modal" class="modal-overlay" onclick="closeModalOnOverlay(event, 'auth-modal')">
+      <div class="modal-card auth-modal-card">
+        <div class="modal-header" style="margin-bottom: 14px; padding-bottom: 12px;">
+          <div class="modal-title">👤 StegoScan Account</div>
+          <button type="button" class="modal-close" onclick="closeModal('auth-modal')">✕</button>
+        </div>
+
+        <div class="auth-tabs">
+          <button type="button" id="auth-tab-login" class="auth-mode-btn active" onclick="StegoAuth.setMode('login')">Sign In</button>
+          <button type="button" id="auth-tab-signup" class="auth-mode-btn" onclick="StegoAuth.setMode('signup')">Sign Up</button>
+        </div>
+
+        <button type="button" class="google-oauth-btn" onclick="StegoAuth.startGoogleLogin()">
+          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.6 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+            <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.1 8 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+            <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+            <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C41 35.5 44 30.2 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+
+        <div id="google-config-note" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fcd34d;font-size:11.5px;line-height:1.45;">
+          Note: Google OAuth credentials on the server look incomplete — email login still works cleanly while Google keys are updated.
+        </div>
+
+        <div class="auth-divider">or with email</div>
+
+        <form onsubmit="StegoAuth.submitForm(event)">
+          <div id="auth-form-err" class="auth-err-box"></div>
+
+          <div class="auth-field" id="auth-name-wrap" style="display:none;">
+            <label for="auth-name">Full Name</label>
+            <input type="text" id="auth-name" placeholder="Your name" autocomplete="name" />
+          </div>
+
+          <div class="auth-field">
+            <label for="auth-email">Email Address</label>
+            <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="email" required />
+          </div>
+
+          <div class="auth-field">
+            <label for="auth-password">Password (min 8 chars)</label>
+            <input type="password" id="auth-password" placeholder="••••••••" autocomplete="current-password" required />
+          </div>
+
+          <button type="submit" id="auth-submit-btn" class="btn btn-primary" style="width:100%;margin-top:4px;">
+            Sign In
+          </button>
+        </form>
+      </div>
+    </div>
+
     <div id="toast"></div>
 
     <!-- Scripts (split by feature — see /js). Client-side Option C runs all PNG/Crypto/Forensics in Web Worker. -->
     <script src="{{ url_for('static', filename='vendor/pako.min.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/client/worker_bridge.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/background.js') }}?v=6.0"></script>
-    <script src="{{ url_for('static', filename='js/ui.js') }}?v=15.0"></script>
-    <script src="{{ url_for('static', filename='js/embed.js') }}?v=9.0"></script>
-    <script src="{{ url_for('static', filename='js/extract.js') }}?v=9.0"></script>
-    <script src="{{ url_for('static', filename='js/detect.js') }}?v=13.0"></script>
+    <script src="{{ url_for('static', filename='js/ui.js') }}?v=16.0"></script>
+    <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.0"></script>
+    <script src="{{ url_for('static', filename='js/embed.js') }}?v=10.0"></script>
+    <script src="{{ url_for('static', filename='js/extract.js') }}?v=10.0"></script>
+    <script src="{{ url_for('static', filename='js/detect.js') }}?v=14.0"></script>
   </body>
 </html>

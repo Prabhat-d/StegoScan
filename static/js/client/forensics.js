@@ -1140,6 +1140,8 @@
       region_difference: Number(regionDifference.toFixed(6)),
       balance_ratio: Number(balanceRatio.toFixed(4)),
       lsb_entropy: Number(entropyAvg.toFixed(4)),
+      width,
+      height,
       warning,
     };
   }

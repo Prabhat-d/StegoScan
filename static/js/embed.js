@@ -95,6 +95,27 @@ async function runEmbed() {
       a.download = "secure_stego_image.png";
       a.click();
     };
+
+    if (window.StegoHistory && typeof window.StegoHistory.saveRecord === "function") {
+      const secretFileObj = hideType === "file" ? hiddenFile : hideType === "image" ? hiddenImage : null;
+      window.StegoHistory.saveRecord({
+        action: "embed",
+        blobOrFile: pngBlob,
+        filename: coverImage.name,
+        outputFilename: "secure_stego_image.png",
+        width: data.new_size ? data.new_size[0] : 0,
+        height: data.new_size ? data.new_size[1] : 0,
+        details: {
+          payload_type: hideType,
+          secret_name: secretFileObj ? secretFileObj.name : "message.txt",
+          bit_depth: bpc,
+          bits_used: data.bits_used,
+          capacity: data.capacity,
+          capacity_pct: pct,
+          password_protected: Boolean(password),
+        },
+      });
+    }
   } catch (e) {
     optimizeBox.style.display = "none";
     const errMsg = e && e.message ? e.message : "Client embedding failed.";

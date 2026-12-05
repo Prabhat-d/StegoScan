@@ -7,7 +7,7 @@ importScripts(
   "/static/js/client/png_codec.js?v=1.0",
   "/static/js/client/crypto_wire.js?v=1.0",
   "/static/js/client/lsb_engine.js?v=1.0",
-  "/static/js/client/forensics.js?v=1.1"
+  "/static/js/client/forensics.js?v=1.2"
 );
 
 self.onmessage = async function (e) {
@@ -63,17 +63,17 @@ self.onmessage = async function (e) {
       const res = await StegoLsbEngine.extractPayloadFromRgb(decoded.rgb, payload.password || "");
 
       if (!res.found) {
-        self.postMessage({ id, ok: true, result: { found: false, message: null } });
+        self.postMessage({ id, ok: true, result: { found: false, message: null, width: decoded.width, height: decoded.height } });
         return;
       }
       if (res.password_required || res.password_incorrect) {
-        self.postMessage({ id, ok: true, result: res });
+        self.postMessage({ id, ok: true, result: { ...res, width: decoded.width, height: decoded.height } });
         return;
       }
 
       const p = res.payload;
       if (p.type === "text") {
-        self.postMessage({ id, ok: true, result: { found: true, type: "text", message: p.data } });
+        self.postMessage({ id, ok: true, result: { found: true, type: "text", message: p.data, width: decoded.width, height: decoded.height } });
         return;
       }
 
@@ -89,6 +89,8 @@ self.onmessage = async function (e) {
             type: p.type,
             name: p.name || "hidden_file",
             mime: p.mime || "application/octet-stream",
+            width: decoded.width,
+            height: decoded.height,
             fileBuffer: copy.buffer,
           },
         },

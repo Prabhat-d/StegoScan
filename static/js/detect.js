@@ -349,6 +349,30 @@ The risk assessment uses a consensus ensemble combining <strong>RS Steganalysis<
         showActionBanner("Image Appears Clean", `Risk Score: ${score}/100 · No hidden payload detected.`, "success", 3500);
       }
     }
+
+    if (window.StegoHistory && typeof window.StegoHistory.saveRecord === "function") {
+      const prevImg = document.getElementById("detect-prev");
+      window.StegoHistory.saveRecord({
+        action: "detect",
+        blobOrFile: file,
+        filename: file.name,
+        width: data.width || (prevImg ? prevImg.naturalWidth : 0),
+        height: data.height || (prevImg ? prevImg.naturalHeight : 0),
+        details: {
+          score: data.score,
+          status: data.status,
+          est_payload_ratio: data.est_payload_ratio,
+          rs_payload_ratio: data.rs_payload_ratio,
+          spa_payload_ratio: data.spa_payload_ratio,
+          ws_payload_ratio: data.ws_payload_ratio,
+          flat_anomaly_ratio: data.flat_anomaly_ratio,
+          signature_detected: data.signature_detected,
+          sig_type: data.sig_type,
+          sequential_detected: data.sequential_detected,
+          reasons: data.reasons || [],
+        },
+      });
+    }
   } catch (e) {
     const errMsg = e && e.message ? e.message : "Client forensic analysis error.";
     showErr("detect-err", errMsg);

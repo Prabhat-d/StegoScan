@@ -57,6 +57,23 @@ async function runExtract() {
       if (typeof showActionBanner === "function") {
         showActionBanner("Hidden File Recovered", `Extracted "${filename}" locally — ready to download.`, "success", 3500);
       }
+      if (window.StegoHistory && typeof window.StegoHistory.saveRecord === "function") {
+        const prevImg = document.getElementById("extract-prev");
+        window.StegoHistory.saveRecord({
+          action: "extract",
+          blobOrFile: file,
+          filename: file.name,
+          outputFilename: filename,
+          width: data.width || (prevImg ? prevImg.naturalWidth : 0),
+          height: data.height || (prevImg ? prevImg.naturalHeight : 0),
+          details: {
+            found: true,
+            payload_type: data.type,
+            recovered_name: filename,
+            password_protected: Boolean(password),
+          },
+        });
+      }
       return;
     }
 
@@ -107,6 +124,23 @@ async function runExtract() {
     }
 
     resultBox.classList.add("visible");
+
+    if (window.StegoHistory && typeof window.StegoHistory.saveRecord === "function") {
+      const prevImg = document.getElementById("extract-prev");
+      window.StegoHistory.saveRecord({
+        action: "extract",
+        blobOrFile: file,
+        filename: file.name,
+        width: data.width || (prevImg ? prevImg.naturalWidth : 0),
+        height: data.height || (prevImg ? prevImg.naturalHeight : 0),
+        details: {
+          found: Boolean(data.found),
+          payload_type: data.found ? (data.type || "text") : "none",
+          password_protected: Boolean(data.password_required || data.password_incorrect || password),
+          message_length: data.message ? data.message.length : 0,
+        },
+      });
+    }
   } catch (e) {
     const errMsg = e && e.message ? e.message : "Client extraction error.";
     showErr("extract-err", errMsg);

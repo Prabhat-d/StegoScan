@@ -200,7 +200,8 @@ function switchTab(name, btn) {
   const labels = {
     embed: { icon: "🔒", label: "Embed Secret Message" },
     extract: { icon: "🔍", label: "Extract Secret Payload" },
-    detect: { icon: "📊", label: "Detect Steganography" }
+    detect: { icon: "📊", label: "Detect Steganography" },
+    history: { icon: "🕒", label: "Lifetime History" }
   };
   if (labels[name]) {
     const iconEl = document.getElementById("mobile-dropdown-selected-icon");
@@ -211,6 +212,10 @@ function switchTab(name, btn) {
     document.querySelectorAll(".custom-dropdown-option").forEach((opt) => opt.classList.remove("active"));
     const activeOpt = document.getElementById("opt-" + name);
     if (activeOpt) activeOpt.classList.add("active");
+  }
+
+  if (name === "history" && window.StegoHistory && typeof window.StegoHistory.onTabOpened === "function") {
+    window.StegoHistory.onTabOpened();
   }
 }
 
