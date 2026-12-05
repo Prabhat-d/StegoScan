@@ -1,7 +1,8 @@
-/* Authentication & Per-User Lifetime History Manager (MongoDB + Supabase + Google OAuth) */
+/* Authentication & Per-User Lifetime History Manager (Strict Per-Tab Token Isolation) */
 (function (root) {
   "use strict";
 
+  const TOKEN_KEY = "stegoscan_tab_auth_token";
   let _user = null;
   let _googleConfigured = false;
   let _storageConfigured = false;
@@ -12,6 +13,30 @@
 
   function el(id) {
     return document.getElementById(id);
+  }
+
+  function getTabToken() {
+    try {
+      return window.sessionStorage.getItem(TOKEN_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setTabToken(token) {
+    try {
+      if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+      else window.sessionStorage.removeItem(TOKEN_KEY);
+    } catch (_) {}
+  }
+
+  function authFetch(url, options = {}) {
+    const token = getTabToken();
+    const headers = Object.assign({}, options.headers || {});
+    if (token) {
+      headers["Authorization"] = "Bearer " + token;
+    }
+    return fetch(url, Object.assign({}, options, { headers, credentials: "same-origin" }));
   }
 
   function escapeHtml(str) {
@@ -57,14 +82,27 @@
       const avFallback = el("hdr-user-initial");
       if (nameEl) nameEl.textContent = _user.name || _user.email;
 
-      if (_user.avatar_url && avImg && avFallback) {
-        avImg.src = _user.avatar_url;
-        avImg.style.display = "block";
-        avFallback.style.display = "none";
-      } else if (avImg && avFallback) {
-        avImg.style.display = "none";
+      const initialChar = (_user.name || _user.email || "U")[0].toUpperCase();
+      if (avFallback) {
+        avFallback.textContent = initialChar;
         avFallback.style.display = "grid";
-        avFallback.textContent = (_user.name || _user.email || "U")[0].toUpperCase();
+      }
+      if (avImg) {
+        avImg.style.display = "none";
+        if (_user.avatar_url) {
+          avImg.referrerPolicy = "no-referrer";
+          avImg.onload = () => {
+            avImg.style.display = "block";
+            if (avFallback) avFallback.style.display = "none";
+          };
+          avImg.onerror = () => {
+            avImg.style.display = "none";
+            if (avFallback) avFallback.style.display = "grid";
+          };
+          avImg.src = _user.avatar_url;
+        } else {
+          avImg.removeAttribute("src");
+        }
       }
     } else {
       loggedOutSlot.style.display = "inline-flex";
@@ -92,9 +130,12 @@
 
   async function refreshSession() {
     try {
-      const resp = await fetch("/auth/me", { credentials: "same-origin" });
+      const resp = await authFetch("/auth/me");
       const data = await resp.json();
       _user = data.authenticated ? data.user : null;
+      if (!data.authenticated && getTabToken()) {
+        setTabToken("");
+      }
       _googleConfigured = Boolean(data.google_configured);
       _storageConfigured = Boolean(data.storage_configured);
     } catch (_) {
@@ -174,10 +215,11 @@
         body: JSON.stringify(payload),
       });
       const data = await resp.json();
-      if (!resp.ok) {
+      if (!resp.ok || !data.token) {
         return showAuthErr(data.error || "Authentication failed.");
       }
 
+      setTabToken(data.token);
       _user = data.user;
       if (typeof closeModal === "function") closeModal("auth-modal");
       if (el("auth-password")) el("auth-password").value = "";
@@ -187,7 +229,7 @@
 
       if (typeof showActionBanner === "function") {
         showActionBanner(
-          _authMode === "signup" ? "Welcome to StegoScan" : "Signed In",
+          _authMode === "signup" ? "Welcome to StegoScan" : "Signed In (This Tab)",
           `Logged in as ${_user.name} (${_user.email})`,
           "success",
           3200
@@ -205,8 +247,9 @@
 
   async function logout() {
     try {
-      await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+      await authFetch("/auth/logout", { method: "POST" });
     } catch (_) {}
+    setTabToken("");
     _user = null;
     _historyItems = [];
     renderAuthHeader();
@@ -215,7 +258,7 @@
     const grid = el("history-grid");
     if (grid) grid.innerHTML = "";
     if (typeof showActionBanner === "function") {
-      showActionBanner("Signed Out", "Your private session and history have been locked cleanly.", "success", 2800);
+      showActionBanner("Signed Out", "This tab's private session has been locked cleanly.", "success", 2800);
     }
   }
 
@@ -264,7 +307,7 @@
     height = 0,
     details = {},
   }) {
-    if (!_user) return { saved: false, reason: "guest" };
+    if (!_user || !getTabToken()) return { saved: false, reason: "guest" };
 
     let storagePath = "";
     let storageNote = "";
@@ -272,12 +315,10 @@
     const cloudTargetName = outputFilename || filename || "image.png";
 
     try {
-      // Step 1: Request one-time signed upload URL if file present
       if (blobOrFile && byteSize > 0) {
-        const prepResp = await fetch("/api/history/prepare-upload", {
+        const prepResp = await authFetch("/api/history/prepare-upload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
           body: JSON.stringify({
             filename: cloudTargetName,
             byte_size: byteSize,
@@ -305,12 +346,10 @@
         }
       }
 
-      // Step 2: Generate crisp preview thumbnail (< 40 KB) & save record to MongoDB
       const previewDataUrl = await buildPreviewDataUrl(blobOrFile);
-      const saveResp = await fetch("/api/history", {
+      const saveResp = await authFetch("/api/history", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
         body: JSON.stringify({
           action,
           filename: filename || "image.png",
@@ -459,7 +498,7 @@
   }
 
   async function loadHistory(filter = _historyFilter) {
-    if (!_user) return;
+    if (!_user || !getTabToken()) return;
     _historyFilter = filter || "all";
     const q = (el("history-search")?.value || "").trim();
     const loading = el("history-loading");
@@ -468,8 +507,9 @@
     try {
       const params = new URLSearchParams({ action: _historyFilter, limit: "60" });
       if (q) params.set("q", q);
-      const resp = await fetch(`/api/history?${params.toString()}`, { credentials: "same-origin" });
+      const resp = await authFetch(`/api/history?${params.toString()}`);
       if (resp.status === 401) {
+        setTabToken("");
         _user = null;
         renderAuthHeader();
         renderHistoryPanelState();
@@ -501,9 +541,7 @@
 
   async function downloadItem(itemId) {
     try {
-      const resp = await fetch(`/api/history/${encodeURIComponent(itemId)}/download`, {
-        credentials: "same-origin",
-      });
+      const resp = await authFetch(`/api/history/${encodeURIComponent(itemId)}/download`);
       const data = await resp.json();
       if (!resp.ok || !data.download_url) {
         return showToast(data.error || "Could not fetch download URL");
@@ -523,9 +561,7 @@
   async function openInTool(itemId, toolName) {
     try {
       showToast("Loading full-quality PNG from cloud locker...");
-      const resp = await fetch(`/api/history/${encodeURIComponent(itemId)}/download`, {
-        credentials: "same-origin",
-      });
+      const resp = await authFetch(`/api/history/${encodeURIComponent(itemId)}/download`);
       const data = await resp.json();
       if (!resp.ok || !data.fetch_url) {
         return showToast(data.error || "Could not load original PNG");
@@ -563,9 +599,8 @@
     const card = el("hcard-" + itemId);
     if (card) card.style.opacity = "0.5";
     try {
-      const resp = await fetch(`/api/history/${encodeURIComponent(itemId)}`, {
+      const resp = await authFetch(`/api/history/${encodeURIComponent(itemId)}`, {
         method: "DELETE",
-        credentials: "same-origin",
       });
       if (resp.ok) {
         if (typeof showToast === "function") showToast("✓ Deleted entry from History & Cloud Storage");
@@ -578,21 +613,51 @@
     }
   }
 
-  function handleOAuthRedirectParams() {
+  async function handleOAuthRedirectParams() {
     const params = new URLSearchParams(window.location.search);
     const authOk = params.get("auth");
+    const authCode = params.get("auth_code");
     const authErr = params.get("auth_error");
     const targetTab = params.get("tab");
 
-    if (authOk || authErr || targetTab) {
+    if (authOk || authCode || authErr || targetTab) {
       const cleanUrl = window.location.pathname;
       window.history.replaceState({}, document.title, cleanUrl);
     }
 
     if (authErr && typeof showActionBanner === "function") {
       showActionBanner("Google Sign-In Issue", authErr, "danger", 6000);
-    } else if (authOk === "google_ok" && typeof showActionBanner === "function") {
-      showActionBanner("Google Sign-In Successful", "Your private StegoScan session and lifetime history are active.", "success", 3600);
+      return;
+    }
+
+    if (authCode) {
+      try {
+        const resp = await fetch("/auth/exchange-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ code: authCode }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.token) {
+          setTabToken(data.token);
+          _user = data.user;
+          if (typeof showActionBanner === "function") {
+            showActionBanner(
+              "Google Sign-In Successful (This Tab)",
+              `Signed in as ${_user.name} (${_user.email}). Other tabs remain isolated.`,
+              "success",
+              3600
+            );
+          }
+        } else if (typeof showActionBanner === "function") {
+          showActionBanner("Google Sign-In Error", data.error || "Could not complete login.", "danger", 5000);
+        }
+      } catch (err) {
+        if (typeof showActionBanner === "function") {
+          showActionBanner("Google Sign-In Error", err.message || "Network error.", "danger", 5000);
+        }
+      }
     }
 
     if (targetTab && typeof switchTab === "function") {
@@ -600,9 +665,9 @@
     }
   }
 
-  function init() {
-    handleOAuthRedirectParams();
-    refreshSession();
+  async function init() {
+    await handleOAuthRedirectParams();
+    await refreshSession();
   }
 
   if (document.readyState === "loading") {

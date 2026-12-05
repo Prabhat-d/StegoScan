@@ -1,10 +1,12 @@
 import os
 import re
 import secrets
+from datetime import timedelta
 from urllib.parse import urlencode
 import requests as http_requests
 from bson import ObjectId
-from flask import Blueprint, request, jsonify, session, redirect, url_for
+from flask import Blueprint, request, jsonify, session, redirect, url_for, current_app
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from werkzeug.security import generate_password_hash, check_password_hash
 from pymongo.errors import DuplicateKeyError
 from google.oauth2 import id_token as google_id_token
@@ -16,6 +18,21 @@ from core.storage import is_storage_configured
 auth_bp = Blueprint("auth_bp", __name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+TOKEN_MAX_AGE_SECONDS = 14 * 24 * 3600
+
+
+def _serializer() -> URLSafeTimedSerializer:
+    secret = current_app.secret_key
+    if isinstance(secret, bytes):
+        secret = secret.decode("utf-8", errors="ignore")
+    return URLSafeTimedSerializer(secret, salt="stegoscan-tab-auth-v1")
+
+
+def _extract_bearer_token() -> str:
+    hdr = request.headers.get("Authorization") or ""
+    if hdr.startswith("Bearer "):
+        return hdr[7:].strip()
+    return ""
 
 
 def _google_config():
@@ -29,30 +46,40 @@ def _google_config():
     return cid, csec, valid
 
 
+def _issue_tab_token(user_doc: dict) -> str:
+    """Create a strictly per-tab signed Bearer token backed by a revocable MongoDB session."""
+    now = utc_now()
+    sid = secrets.token_hex(16)
+    uid = str(user_doc["_id"])
+    db = get_db()
+    db.user_sessions.insert_one({
+        "_id": sid,
+        "user_id": uid,
+        "created_at": now,
+        "expires_at": now + timedelta(seconds=TOKEN_MAX_AGE_SECONDS),
+    })
+    return _serializer().dumps({"uid": uid, "sid": sid})
+
+
 def get_current_user():
-    """Return the authenticated MongoDB user doc for this request session, or None."""
-    uid = session.get("user_id")
-    if not uid:
+    """Authenticate strictly via the caller tab's Bearer token (zero cross-tab cookie leakage)."""
+    token = _extract_bearer_token()
+    if not token:
         return None
     try:
-        oid = ObjectId(uid)
-        db = get_db()
-        user = db.users.find_one({"_id": oid})
-        if not user:
-            session.clear()
+        data = _serializer().loads(token, max_age=TOKEN_MAX_AGE_SECONDS)
+        uid = data.get("uid", "")
+        sid = data.get("sid", "")
+        if not uid or not sid:
             return None
+        db = get_db()
+        sess = db.user_sessions.find_one({"_id": sid, "user_id": uid})
+        if not sess:
+            return None
+        user = db.users.find_one({"_id": ObjectId(uid)})
         return user
-    except Exception:
+    except (BadSignature, SignatureExpired, Exception):
         return None
-
-
-def _start_user_session(user_doc: dict):
-    """Establish a clean, strictly isolated per-user session cookie."""
-    session.clear()
-    session["user_id"] = str(user_doc["_id"])
-    session["email"] = user_doc.get("email", "")
-    session["session_nonce"] = secrets.token_hex(16)
-    session.permanent = True
 
 
 @auth_bp.route("/auth/me", methods=["GET"])
@@ -105,6 +132,7 @@ def signup():
         }
         res = db.users.insert_one(doc)
         doc["_id"] = res.inserted_id
+        token = _issue_tab_token(doc)
     except DuplicateKeyError:
         return jsonify({
             "error": "An account with this email already exists. Please log in or continue with Google."
@@ -112,8 +140,9 @@ def signup():
     except Exception as exc:
         return jsonify({"error": f"Database error during signup: {exc}"}), 500
 
-    _start_user_session(doc)
-    return jsonify({"authenticated": True, "user": serialize_user(doc)}), 201
+    # Ensure no persistent login identity sits in shared browser cookies
+    session.pop("user_id", None)
+    return jsonify({"authenticated": True, "token": token, "user": serialize_user(doc)}), 201
 
 
 @auth_bp.route("/auth/login", methods=["POST"])
@@ -144,12 +173,24 @@ def login():
         return jsonify({"error": "Invalid email or password."}), 401
 
     db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": utc_now()}})
-    _start_user_session(user)
-    return jsonify({"authenticated": True, "user": serialize_user(user)}), 200
+    token = _issue_tab_token(user)
+    session.pop("user_id", None)
+    return jsonify({"authenticated": True, "token": token, "user": serialize_user(user)}), 200
 
 
 @auth_bp.route("/auth/logout", methods=["POST"])
 def logout():
+    """Revoke ONLY the requesting tab's session token without disturbing other tabs."""
+    token = _extract_bearer_token()
+    if token:
+        try:
+            data = _serializer().loads(token, max_age=TOKEN_MAX_AGE_SECONDS)
+            sid = data.get("sid")
+            uid = data.get("uid")
+            if sid and uid:
+                get_db().user_sessions.delete_one({"_id": sid, "user_id": uid})
+        except Exception:
+            pass
     session.clear()
     return jsonify({"authenticated": False, "ok": True}), 200
 
@@ -170,9 +211,16 @@ def google_login():
     if next_tab not in ("embed", "extract", "detect", "history"):
         next_tab = ""
 
-    session["oauth_state"] = state
-    session["oauth_nonce"] = nonce
-    session["oauth_next_tab"] = next_tab
+    # Support concurrent OAuth logins across multiple open browser tabs safely
+    states = session.get("oauth_states") or {}
+    if not isinstance(states, dict):
+        states = {}
+    if len(states) >= 5:
+        oldest_key = next(iter(states))
+        states.pop(oldest_key, None)
+    states[state] = [nonce, next_tab]
+    session["oauth_states"] = states
+    session.pop("user_id", None)
     session.modified = True
 
     redirect_uri = url_for("auth_bp.google_callback", _external=True)
@@ -196,13 +244,21 @@ def google_callback():
         return redirect("/?" + urlencode({"auth_error": f"Google sign-in cancelled or failed: {err}"}))
 
     state = request.args.get("state", "")
-    expected_state = session.pop("oauth_state", None)
-    expected_nonce = session.pop("oauth_nonce", None)
-    next_tab = session.pop("oauth_next_tab", "")
+    states = session.get("oauth_states") or {}
+    entry = None
+    if isinstance(states, dict):
+        for k in list(states.keys()):
+            if secrets.compare_digest(state, k):
+                entry = states.pop(k)
+                break
+    session["oauth_states"] = states
+    if not states:
+        session.clear()
 
-    if not expected_state or not secrets.compare_digest(state, expected_state):
+    if not entry:
         return redirect("/?" + urlencode({"auth_error": "Security verification failed (OAuth state mismatch). Please try signing in again."}))
 
+    expected_nonce, next_tab = entry[0], entry[1]
     code = request.args.get("code", "")
     if not code:
         return redirect("/?" + urlencode({"auth_error": "Missing authorization code from Google."}))
@@ -229,7 +285,6 @@ def google_callback():
             desc = tok_json.get("error_description") or tok_json.get("error") or "Token exchange failed"
             return redirect("/?" + urlencode({"auth_error": f"Google sign-in failed: {desc}"}))
 
-        # Cryptographically verify Google ID token signature, audience, issuer & expiry
         idinfo = google_id_token.verify_oauth2_token(
             tok_json["id_token"],
             google_auth_requests.Request(),
@@ -253,7 +308,6 @@ def google_callback():
         if not user:
             user = db.users.find_one({"email": email})
             if user:
-                # Safely link verified Google identity to existing account
                 provider = "both" if user.get("auth_provider") == "local" else "google"
                 db.users.update_one(
                     {"_id": user["_id"]},
@@ -290,10 +344,39 @@ def google_callback():
             )
             user = db.users.find_one({"_id": user["_id"]})
 
-        _start_user_session(user)
-        redir_params = {"auth": "google_ok"}
+        # Create a one-time 2-minute handoff code so ONLY this tab stores the signed Bearer token
+        handoff_code = secrets.token_urlsafe(32)
+        db.auth_handoffs.insert_one({
+            "_id": handoff_code,
+            "user_id": str(user["_id"]),
+            "created_at": now,
+        })
+
+        redir_params = {"auth": "google_ok", "auth_code": handoff_code}
         if next_tab:
             redir_params["tab"] = next_tab
         return redirect("/?" + urlencode(redir_params))
     except Exception as exc:
         return redirect("/?" + urlencode({"auth_error": f"Google verification error: {exc}"}))
+
+
+@auth_bp.route("/auth/exchange-code", methods=["POST"])
+def exchange_code():
+    """Atomically exchange a one-time Google handoff code for a per-tab Bearer token."""
+    data = request.get_json(silent=True) or {}
+    code = (data.get("code") or "").strip()
+    if not code:
+        return jsonify({"error": "Missing auth handoff code."}), 400
+
+    try:
+        db = get_db()
+        handoff = db.auth_handoffs.find_one_and_delete({"_id": code})
+        if not handoff:
+            return jsonify({"error": "Auth code expired or already used. Please sign in again."}), 400
+        user = db.users.find_one({"_id": ObjectId(handoff["user_id"])})
+        if not user:
+            return jsonify({"error": "Account not found."}), 404
+        token = _issue_tab_token(user)
+        return jsonify({"authenticated": True, "token": token, "user": serialize_user(user)}), 200
+    except Exception as exc:
+        return jsonify({"error": f"Could not complete sign-in: {exc}"}), 500

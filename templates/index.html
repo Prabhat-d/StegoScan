@@ -36,7 +36,7 @@
     />
     <link
       rel="stylesheet"
-      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.0"
+      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.1"
     />
     <link
       rel="icon"
@@ -79,7 +79,7 @@ class="nav-logo"
         </button>
       </div>
       <div id="hdr-auth-logged-in" class="user-pill-wrap" style="display:none;">
-        <img id="hdr-user-avatar" class="user-avatar-img" alt="User avatar" style="display:none;" />
+        <img id="hdr-user-avatar" class="user-avatar-img" alt="" referrerpolicy="no-referrer" style="display:none;" />
         <div id="hdr-user-initial" class="user-avatar-fallback">U</div>
         <span id="hdr-user-name" class="user-pill-name">User</span>
         <button type="button" class="user-logout-btn" onclick="StegoAuth.logout()">Logout</button>
@@ -1889,7 +1889,7 @@ class="nav-logo"
     <script src="{{ url_for('static', filename='js/client/worker_bridge.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/background.js') }}?v=6.0"></script>
     <script src="{{ url_for('static', filename='js/ui.js') }}?v=16.0"></script>
-    <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.0"></script>
+    <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.1"></script>
     <script src="{{ url_for('static', filename='js/embed.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/extract.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/detect.js') }}?v=14.0"></script>

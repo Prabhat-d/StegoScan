@@ -33,6 +33,8 @@ def get_db():
         db.users.create_index([("google_sub", ASCENDING)], unique=True, sparse=True)
         db.history.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
         db.history.create_index([("user_id", ASCENDING), ("action", ASCENDING), ("created_at", DESCENDING)])
+        db.user_sessions.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
+        db.auth_handoffs.create_index([("created_at", ASCENDING)], expireAfterSeconds=120)
         _indexes_ready = True
     return db
 

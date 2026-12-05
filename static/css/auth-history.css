@@ -42,10 +42,13 @@
 
 .user-avatar-img,
 .user-avatar-fallback {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  object-fit: cover;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  border-radius: 50% !important;
+  object-fit: cover !important;
+  display: block;
   flex-shrink: 0;
 }
 
