@@ -35,6 +35,8 @@ def get_db():
         db.history.create_index([("user_id", ASCENDING), ("action", ASCENDING), ("created_at", DESCENDING)])
         db.user_sessions.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
         db.auth_handoffs.create_index([("created_at", ASCENDING)], expireAfterSeconds=120)
+        db.pending_signups.create_index([("email", ASCENDING)], unique=True)
+        db.pending_signups.create_index([("expires_at", ASCENDING)], expireAfterSeconds=0)
         _indexes_ready = True
     return db
 

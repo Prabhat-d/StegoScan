@@ -1,5 +1,7 @@
 import os
 import re
+import hmac
+import hashlib
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode
@@ -13,19 +15,33 @@ from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_auth_requests
 
 from core.db import get_db, utc_now, serialize_user
+from core.mailer import is_smtp_configured, send_signup_otp_email
 from core.storage import is_storage_configured
 
 auth_bp = Blueprint("auth_bp", __name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+OTP_RE = re.compile(r"^\d{6}$")
 TOKEN_MAX_AGE_SECONDS = 14 * 24 * 3600
+OTP_TTL_MINUTES = 10
+OTP_RESEND_COOLDOWN_SECONDS = 30
+OTP_MAX_ATTEMPTS = 5
+
+
+def _secret_bytes() -> bytes:
+    secret = current_app.secret_key
+    if isinstance(secret, bytes):
+        return secret
+    return str(secret).encode("utf-8", errors="ignore")
 
 
 def _serializer() -> URLSafeTimedSerializer:
-    secret = current_app.secret_key
-    if isinstance(secret, bytes):
-        secret = secret.decode("utf-8", errors="ignore")
-    return URLSafeTimedSerializer(secret, salt="stegoscan-tab-auth-v1")
+    return URLSafeTimedSerializer(_secret_bytes(), salt="stegoscan-tab-auth-v1")
+
+
+def _hash_otp(email: str, otp_code: str) -> str:
+    msg = f"{email.lower()}:{otp_code}".encode("utf-8")
+    return hmac.new(_secret_bytes(), msg, hashlib.sha256).hexdigest()
 
 
 def _extract_bearer_token() -> str:
@@ -93,6 +109,7 @@ def auth_me():
             "user": None,
             "google_configured": google_ok,
             "storage_configured": is_storage_configured(),
+            "smtp_configured": is_smtp_configured(),
             "db_error": str(exc),
         }), 200
 
@@ -101,11 +118,17 @@ def auth_me():
         "user": serialize_user(user) if user else None,
         "google_configured": google_ok,
         "storage_configured": is_storage_configured(),
+        "smtp_configured": is_smtp_configured(),
     }), 200
 
 
 @auth_bp.route("/auth/signup", methods=["POST"])
 def signup():
+    """
+    Step 1 of Sign Up: Validate fields, ensure email isn't already registered,
+    stage temporarily in pending_signups (TTL 10 min) and email a 6-digit OTP.
+    No user document is inserted into db.users until OTP is verified.
+    """
     data = request.get_json(silent=True) or {}
     name = (data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
@@ -118,31 +141,180 @@ def signup():
     if len(password) < 8 or len(password) > 128:
         return jsonify({"error": "Password must be 8–128 characters long."}), 400
 
+    if not is_smtp_configured():
+        return jsonify({
+            "error": "Email OTP verification is not configured on the server. Please use 'Continue with Google' or configure SMTP credentials."
+        }), 503
+
     try:
         db = get_db()
+        if db.users.find_one({"email": email}, {"_id": 1}):
+            return jsonify({
+                "error": "An account with this email already exists. Please sign in or continue with Google."
+            }), 409
+
         now = utc_now()
-        doc = {
+        existing_pending = db.pending_signups.find_one({"email": email})
+        if existing_pending and existing_pending.get("last_sent_at"):
+            elapsed = (now - existing_pending["last_sent_at"]).total_seconds()
+            if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                wait_sec = max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                return jsonify({
+                    "error": f"A verification code was just sent. Please wait {wait_sec}s before requesting a new code.",
+                    "otp_required": True,
+                    "email": email,
+                    "cooldown_seconds": wait_sec,
+                }), 429
+
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        pending_doc = {
             "email": email,
             "name": name,
-            "avatar_url": "",
-            "auth_provider": "local",
             "password_hash": generate_password_hash(password),
-            "created_at": now,
-            "last_login_at": now,
+            "otp_hash": _hash_otp(email, otp_code),
+            "attempts": 0,
+            "last_sent_at": now,
+            "expires_at": now + timedelta(minutes=OTP_TTL_MINUTES),
         }
-        res = db.users.insert_one(doc)
-        doc["_id"] = res.inserted_id
-        token = _issue_tab_token(doc)
-    except DuplicateKeyError:
+
+        db.pending_signups.replace_one({"email": email}, pending_doc, upsert=True)
+        try:
+            send_signup_otp_email(email, name, otp_code, OTP_TTL_MINUTES)
+        except Exception as mail_exc:
+            db.pending_signups.delete_one({"email": email})
+            return jsonify({"error": f"Could not send verification email: {mail_exc}"}), 502
+
         return jsonify({
-            "error": "An account with this email already exists. Please log in or continue with Google."
-        }), 409
+            "otp_required": True,
+            "email": email,
+            "expires_minutes": OTP_TTL_MINUTES,
+            "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS,
+            "message": f"Verification code sent to {email}.",
+        }), 202
     except Exception as exc:
         return jsonify({"error": f"Database error during signup: {exc}"}), 500
 
-    # Ensure no persistent login identity sits in shared browser cookies
-    session.pop("user_id", None)
-    return jsonify({"authenticated": True, "token": token, "user": serialize_user(doc)}), 201
+
+@auth_bp.route("/auth/verify-signup-otp", methods=["POST"])
+def verify_signup_otp():
+    """
+    Step 2 of Sign Up: Verify 6-digit OTP, then create the verified user in db.users
+    and issue an isolated per-tab Bearer token.
+    """
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip().lower()
+    otp = re.sub(r"\s+", "", str(data.get("otp") or ""))
+
+    if not EMAIL_RE.match(email):
+        return jsonify({"error": "Invalid email address."}), 400
+    if not OTP_RE.match(otp):
+        return jsonify({"error": "Please enter the valid 6-digit verification code."}), 400
+
+    try:
+        db = get_db()
+        pending = db.pending_signups.find_one({"email": email})
+        now = utc_now()
+        if not pending or (pending.get("expires_at") and pending["expires_at"] <= now):
+            if pending:
+                db.pending_signups.delete_one({"email": email})
+            return jsonify({
+                "error": "Verification code expired or not found. Please request a new code."
+            }), 400
+
+        attempts = int(pending.get("attempts") or 0)
+        if attempts >= OTP_MAX_ATTEMPTS:
+            db.pending_signups.delete_one({"email": email})
+            return jsonify({
+                "error": "Too many incorrect codes. Please sign up again for a fresh code."
+            }), 429
+
+        expected_hash = pending.get("otp_hash") or ""
+        if not hmac.compare_digest(_hash_otp(email, otp), expected_hash):
+            new_attempts = attempts + 1
+            if new_attempts >= OTP_MAX_ATTEMPTS:
+                db.pending_signups.delete_one({"email": email})
+                return jsonify({
+                    "error": "Too many incorrect codes. Please sign up again for a fresh code."
+                }), 429
+            db.pending_signups.update_one({"_id": pending["_id"]}, {"$set": {"attempts": new_attempts}})
+            left = OTP_MAX_ATTEMPTS - new_attempts
+            return jsonify({
+                "error": f"Incorrect verification code. {left} attempt(s) remaining."
+            }), 400
+
+        doc = {
+            "email": email,
+            "name": pending.get("name", email.split("@")[0]),
+            "avatar_url": "",
+            "auth_provider": "local",
+            "email_verified": True,
+            "password_hash": pending["password_hash"],
+            "created_at": now,
+            "last_login_at": now,
+        }
+        try:
+            res = db.users.insert_one(doc)
+            doc["_id"] = res.inserted_id
+        except DuplicateKeyError:
+            db.pending_signups.delete_one({"email": email})
+            return jsonify({
+                "error": "An account with this email already exists. Please sign in."
+            }), 409
+
+        db.pending_signups.delete_one({"email": email})
+        token = _issue_tab_token(doc)
+        session.pop("user_id", None)
+        return jsonify({"authenticated": True, "token": token, "user": serialize_user(doc)}), 201
+    except Exception as exc:
+        return jsonify({"error": f"Could not verify email code: {exc}"}), 500
+
+
+@auth_bp.route("/auth/resend-signup-otp", methods=["POST"])
+def resend_signup_otp():
+    """Resend a fresh 6-digit OTP to an active pending signup without re-entering fields."""
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        return jsonify({"error": "Invalid email address."}), 400
+
+    if not is_smtp_configured():
+        return jsonify({"error": "Email OTP verification is not configured."}), 503
+
+    try:
+        db = get_db()
+        pending = db.pending_signups.find_one({"email": email})
+        if not pending:
+            return jsonify({"error": "No active signup found for this email. Please submit Sign Up again."}), 404
+
+        now = utc_now()
+        last_sent = pending.get("last_sent_at")
+        if last_sent:
+            elapsed = (now - last_sent).total_seconds()
+            if elapsed < OTP_RESEND_COOLDOWN_SECONDS:
+                wait_sec = max(1, int(OTP_RESEND_COOLDOWN_SECONDS - elapsed))
+                return jsonify({
+                    "error": f"Please wait {wait_sec}s before resending.",
+                    "cooldown_seconds": wait_sec,
+                }), 429
+
+        otp_code = f"{secrets.randbelow(900000) + 100000}"
+        send_signup_otp_email(email, pending.get("name", ""), otp_code, OTP_TTL_MINUTES)
+        db.pending_signups.update_one(
+            {"_id": pending["_id"]},
+            {"$set": {
+                "otp_hash": _hash_otp(email, otp_code),
+                "attempts": 0,
+                "last_sent_at": now,
+                "expires_at": now + timedelta(minutes=OTP_TTL_MINUTES),
+            }},
+        )
+        return jsonify({
+            "ok": True,
+            "cooldown_seconds": OTP_RESEND_COOLDOWN_SECONDS,
+            "message": f"Sent a fresh verification code to {email}.",
+        }), 200
+    except Exception as exc:
+        return jsonify({"error": f"Failed to resend code: {exc}"}), 502
 
 
 @auth_bp.route("/auth/login", methods=["POST"])
@@ -211,7 +383,6 @@ def google_login():
     if next_tab not in ("embed", "extract", "detect", "history"):
         next_tab = ""
 
-    # Support concurrent OAuth logins across multiple open browser tabs safely
     states = session.get("oauth_states") or {}
     if not isinstance(states, dict):
         states = {}
@@ -314,6 +485,7 @@ def google_callback():
                     {"$set": {
                         "google_sub": sub,
                         "auth_provider": provider,
+                        "email_verified": True,
                         "avatar_url": picture or user.get("avatar_url", ""),
                         "name": user.get("name") or name,
                         "last_login_at": now,
@@ -326,6 +498,7 @@ def google_callback():
                     "name": name,
                     "avatar_url": picture,
                     "auth_provider": "google",
+                    "email_verified": True,
                     "google_sub": sub,
                     "password_hash": "",
                     "created_at": now,
@@ -339,12 +512,12 @@ def google_callback():
                 {"_id": user["_id"]},
                 {"$set": {
                     "last_login_at": now,
+                    "email_verified": True,
                     "avatar_url": picture or user.get("avatar_url", ""),
                 }},
             )
             user = db.users.find_one({"_id": user["_id"]})
 
-        # Create a one-time 2-minute handoff code so ONLY this tab stores the signed Bearer token
         handoff_code = secrets.token_urlsafe(32)
         db.auth_handoffs.insert_one({
             "_id": handoff_code,

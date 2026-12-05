@@ -7,6 +7,8 @@
   let _googleConfigured = false;
   let _storageConfigured = false;
   let _authMode = "login";
+  let _pendingOtpEmail = "";
+  let _resendTimer = null;
   let _historyFilter = "all";
   let _historyItems = [];
   let _historySearchTimer = null;
@@ -148,8 +150,62 @@
     }
   }
 
+  function showCredentialsStep() {
+    const credStep = el("auth-credentials-step");
+    const otpStep = el("auth-otp-step");
+    if (credStep) credStep.style.display = "block";
+    if (otpStep) otpStep.style.display = "none";
+  }
+
+  function startResendCooldown(seconds = 30) {
+    if (_resendTimer) {
+      clearInterval(_resendTimer);
+      _resendTimer = null;
+    }
+    const btn = el("auth-otp-resend-btn");
+    if (!btn) return;
+    let left = Math.max(0, Number(seconds) || 0);
+    if (left === 0) {
+      btn.disabled = false;
+      btn.textContent = "↻ Resend Code";
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = `↻ Resend (${left}s)`;
+    _resendTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        clearInterval(_resendTimer);
+        _resendTimer = null;
+        btn.disabled = false;
+        btn.textContent = "↻ Resend Code";
+      } else {
+        btn.textContent = `↻ Resend (${left}s)`;
+      }
+    }, 1000);
+  }
+
+  function showOtpStep(email, cooldownSeconds = 30) {
+    _pendingOtpEmail = email;
+    const credStep = el("auth-credentials-step");
+    const otpStep = el("auth-otp-step");
+    const lbl = el("auth-otp-email-label");
+    const otpErr = el("auth-otp-err");
+    const otpInp = el("auth-otp-code");
+    if (credStep) credStep.style.display = "none";
+    if (otpStep) otpStep.style.display = "block";
+    if (lbl) lbl.textContent = email;
+    if (otpErr) otpErr.style.display = "none";
+    if (otpInp) {
+      otpInp.value = "";
+      setTimeout(() => otpInp.focus(), 80);
+    }
+    startResendCooldown(cooldownSeconds);
+  }
+
   function setAuthMode(mode) {
     _authMode = mode === "signup" ? "signup" : "login";
+    showCredentialsStep();
     const btnLogin = el("auth-tab-login");
     const btnSignup = el("auth-tab-signup");
     const nameField = el("auth-name-wrap");
@@ -160,7 +216,7 @@
     if (btnLogin) btnLogin.classList.toggle("active", _authMode === "login");
     if (btnSignup) btnSignup.classList.toggle("active", _authMode === "signup");
     if (nameField) nameField.style.display = _authMode === "signup" ? "block" : "none";
-    if (submitBtn) submitBtn.textContent = _authMode === "signup" ? "Create Account" : "Sign In";
+    if (submitBtn) submitBtn.textContent = _authMode === "signup" ? "Send Verification Code →" : "Sign In";
   }
 
   function openAuthModal(mode = "login") {
@@ -172,8 +228,8 @@
     if (typeof openModal === "function") openModal("auth-modal");
   }
 
-  function showAuthErr(msg) {
-    const errBox = el("auth-form-err");
+  function showAuthErr(msg, targetId = "auth-form-err") {
+    const errBox = el(targetId);
     if (!errBox) return;
     errBox.textContent = msg;
     errBox.style.display = "block";
@@ -204,7 +260,7 @@
 
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = _authMode === "signup" ? "Creating account..." : "Signing in...";
+      submitBtn.textContent = _authMode === "signup" ? "Sending verification code..." : "Signing in...";
     }
 
     try {
@@ -215,6 +271,22 @@
         body: JSON.stringify(payload),
       });
       const data = await resp.json();
+
+      if (data.otp_required && _authMode === "signup") {
+        showOtpStep(data.email || email, data.cooldown_seconds || 30);
+        if (resp.status === 429 && data.error) {
+          showAuthErr(data.error, "auth-otp-err");
+        } else if (typeof showActionBanner === "function") {
+          showActionBanner(
+            "Verification Code Sent",
+            `Check ${data.email || email} for your 6-digit signup OTP.`,
+            "success",
+            3600
+          );
+        }
+        return;
+      }
+
       if (!resp.ok || !data.token) {
         return showAuthErr(data.error || "Authentication failed.");
       }
@@ -229,7 +301,7 @@
 
       if (typeof showActionBanner === "function") {
         showActionBanner(
-          _authMode === "signup" ? "Welcome to StegoScan" : "Signed In (This Tab)",
+          "Signed In (This Tab)",
           `Logged in as ${_user.name} (${_user.email})`,
           "success",
           3200
@@ -240,8 +312,98 @@
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = _authMode === "signup" ? "Create Account" : "Sign In";
+        submitBtn.textContent = _authMode === "signup" ? "Send Verification Code →" : "Sign In";
       }
+    }
+  }
+
+  async function submitOtpForm(e) {
+    if (e) e.preventDefault();
+    const email = _pendingOtpEmail || (el("auth-email")?.value || "").trim();
+    const otp = (el("auth-otp-code")?.value || "").replace(/\s+/g, "");
+    const verifyBtn = el("auth-otp-verify-btn");
+    const errBox = el("auth-otp-err");
+    if (errBox) errBox.style.display = "none";
+
+    if (!/^\d{6}$/.test(otp)) {
+      return showAuthErr("Please enter the 6-digit numeric code sent to your email.", "auth-otp-err");
+    }
+
+    if (verifyBtn) {
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = "Verifying code...";
+    }
+
+    try {
+      const resp = await fetch("/auth/verify-signup-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ email, otp }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.token) {
+        return showAuthErr(data.error || "Verification failed.", "auth-otp-err");
+      }
+
+      setTabToken(data.token);
+      _user = data.user;
+      _pendingOtpEmail = "";
+      showCredentialsStep();
+      if (typeof closeModal === "function") closeModal("auth-modal");
+      if (el("auth-password")) el("auth-password").value = "";
+      renderAuthHeader();
+      renderHistoryPanelState();
+      await loadHistory(_historyFilter);
+
+      if (typeof showActionBanner === "function") {
+        showActionBanner(
+          "Email Verified & Signed In",
+          `Welcome ${_user.name}! Your account (${_user.email}) is verified.`,
+          "success",
+          3600
+        );
+      }
+    } catch (err) {
+      showAuthErr(err && err.message ? err.message : "Network error during verification.", "auth-otp-err");
+    } finally {
+      if (verifyBtn) {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = "✓ Verify & Create Account";
+      }
+    }
+  }
+
+  async function resendOtp() {
+    const email = _pendingOtpEmail || (el("auth-email")?.value || "").trim();
+    const errBox = el("auth-otp-err");
+    if (errBox) errBox.style.display = "none";
+    if (!email) return showCredentialsStep();
+
+    const btn = el("auth-otp-resend-btn");
+    if (btn) btn.disabled = true;
+
+    try {
+      const resp = await fetch("/auth/resend-signup-otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ email }),
+      });
+      const data = await resp.json();
+      if (resp.status === 429) {
+        startResendCooldown(data.cooldown_seconds || 30);
+        return showAuthErr(data.error || "Please wait before resending.", "auth-otp-err");
+      }
+      if (!resp.ok) {
+        if (btn) btn.disabled = false;
+        return showAuthErr(data.error || "Could not resend verification code.", "auth-otp-err");
+      }
+      startResendCooldown(data.cooldown_seconds || 30);
+      if (typeof showToast === "function") showToast(`✓ Sent fresh code to ${email}`);
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      showAuthErr(err && err.message ? err.message : "Network error resending code.", "auth-otp-err");
     }
   }
 
@@ -682,6 +844,9 @@
     openModal: openAuthModal,
     setMode: setAuthMode,
     submitForm: submitAuthForm,
+    submitOtpForm,
+    resendOtp,
+    backToSignup: showCredentialsStep,
     startGoogleLogin,
     logout,
   };
