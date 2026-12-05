@@ -71,6 +71,16 @@
 
   // ─── HEADER & AUTH UI ──────────────────────────────────────────────────────────
   function renderAuthHeader() {
+    const adminTabBtn = el("tab-admin-btn");
+    const adminMobOpt = el("opt-admin");
+    const isAdmin = !!(_user && _user.is_admin);
+    if (adminTabBtn) adminTabBtn.style.display = isAdmin ? "inline-flex" : "none";
+    if (adminMobOpt) adminMobOpt.style.display = isAdmin ? "flex" : "none";
+    const adminPanel = el("panel-admin");
+    if (!isAdmin && adminPanel && adminPanel.classList.contains("active") && typeof switchTab === "function") {
+      switchTab("embed", null);
+    }
+
     const loggedOutSlot = el("hdr-auth-logged-out");
     const loggedInSlot = el("hdr-auth-logged-in");
     if (!loggedOutSlot || !loggedInSlot) return;
@@ -720,40 +730,46 @@
     }
   }
 
+  async function openRemoteInTool(fileUrl, filename, toolName) {
+    if (!fileUrl) throw new Error("Missing download URL.");
+    const fileResp = await fetch(fileUrl);
+    if (!fileResp.ok) throw new Error(`Download failed (${fileResp.status})`);
+    const blob = await fileResp.blob();
+    const file = new File([blob], filename || "cloud_image.png", { type: blob.type || "image/png" });
+
+    if (typeof switchTab === "function") switchTab(toolName, null);
+    const inputId = toolName === "extract" ? "extract-file" : "detect-file";
+    const prevId = toolName === "extract" ? "extract-prev" : "detect-prev";
+    const errId = toolName === "extract" ? "extract-err" : "detect-err";
+    const input = el(inputId);
+    if (input) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+      if (typeof handleImageSelection === "function") {
+        handleImageSelection(input, {
+          errId,
+          previewId: prevId,
+          allowedExts: toolName === "extract" ? PNG_ONLY_EXTS : ALLOWED_IMAGE_EXTS,
+          customMsg: null,
+          showCapacity: false,
+        });
+      }
+    }
+    if (typeof showToast === "function") showToast(`✓ Loaded "${file.name}" into ${toolName.toUpperCase()}`);
+  }
+
   async function openInTool(itemId, toolName) {
     try {
-      showToast("Loading full-quality PNG from cloud locker...");
+      if (typeof showToast === "function") showToast("Loading full-quality PNG from cloud locker...");
       const resp = await authFetch(`/api/history/${encodeURIComponent(itemId)}/download`);
       const data = await resp.json();
       if (!resp.ok || !data.fetch_url) {
         return showToast(data.error || "Could not load original PNG");
       }
-      const fileResp = await fetch(data.fetch_url);
-      const blob = await fileResp.blob();
-      const file = new File([blob], data.filename || "cloud_image.png", { type: blob.type || "image/png" });
-
-      if (typeof switchTab === "function") switchTab(toolName, null);
-      const inputId = toolName === "extract" ? "extract-file" : "detect-file";
-      const prevId = toolName === "extract" ? "extract-prev" : "detect-prev";
-      const errId = toolName === "extract" ? "extract-err" : "detect-err";
-      const input = el(inputId);
-      if (input) {
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        input.files = dt.files;
-        if (typeof handleImageSelection === "function") {
-          handleImageSelection(input, {
-            errId,
-            previewId: prevId,
-            allowedExts: toolName === "extract" ? PNG_ONLY_EXTS : ALLOWED_IMAGE_EXTS,
-            customMsg: null,
-            showCapacity: false,
-          });
-        }
-      }
-      showToast(`✓ Loaded "${file.name}" into ${toolName.toUpperCase()}`);
+      await openRemoteInTool(data.fetch_url, data.filename || "cloud_image.png", toolName);
     } catch (err) {
-      showToast("Could not load file: " + (err && err.message ? err.message : err));
+      if (typeof showToast === "function") showToast("Could not load file: " + (err && err.message ? err.message : err));
     }
   }
 
@@ -840,6 +856,7 @@
 
   root.StegoAuth = {
     refreshSession,
+    authFetch,
     getUser: () => _user,
     openModal: openAuthModal,
     setMode: setAuthMode,
@@ -858,6 +875,7 @@
     onSearchInput,
     downloadItem,
     openInTool,
+    openRemoteInTool,
     deleteItem,
     onTabOpened: () => {
       renderHistoryPanelState();

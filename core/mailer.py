@@ -7,17 +7,22 @@ from email.message import EmailMessage
 def _smtp_config():
     email = os.environ.get("SMTP_EMAIL", "").strip()
     app_pw = os.environ.get("SMTP_APP_PASSWORD", "").replace(" ", "").strip()
-    return email, app_pw
+    host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+    try:
+        port = int(os.environ.get("SMTP_PORT", "465").strip() or "465")
+    except ValueError:
+        port = 465
+    return email, app_pw, host, port
 
 
 def is_smtp_configured() -> bool:
-    email, app_pw = _smtp_config()
+    email, app_pw, _, _ = _smtp_config()
     return bool(email and "@" in email and app_pw and len(app_pw) >= 8)
 
 
 def send_signup_otp_email(to_email: str, name: str, otp_code: str, expires_minutes: int = 10):
-    """Send a crisp 6-digit verification code synchronously via Gmail SMTP SSL/TLS."""
-    sender_email, app_pw = _smtp_config()
+    """Send a crisp 6-digit verification code synchronously via SMTP SSL/TLS."""
+    sender_email, app_pw, smtp_host, smtp_port = _smtp_config()
     if not sender_email or not app_pw:
         raise RuntimeError("Email verification service (SMTP_EMAIL / SMTP_APP_PASSWORD) is not configured.")
 
@@ -59,15 +64,23 @@ def send_signup_otp_email(to_email: str, name: str, otp_code: str, expires_minut
     )
 
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as srv:
+        if smtp_port == 465:
+            with smtplib.SMTP_SSL(smtp_host, 465, timeout=12) as srv:
+                srv.login(sender_email, app_pw)
+                srv.send_message(msg)
+                return
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as srv:
+            srv.ehlo()
+            srv.starttls()
+            srv.ehlo()
             srv.login(sender_email, app_pw)
             srv.send_message(msg)
             return
     except smtplib.SMTPAuthenticationError:
-        raise RuntimeError("Gmail SMTP authentication failed — verify SMTP_EMAIL and 16-character SMTP_APP_PASSWORD.")
+        raise RuntimeError("SMTP authentication failed — verify SMTP_EMAIL and SMTP_APP_PASSWORD.")
     except Exception:
         # Clean fallback to STARTTLS port 587 if port 465 fails
-        with smtplib.SMTP("smtp.gmail.com", 587, timeout=12) as srv:
+        with smtplib.SMTP(smtp_host, 587, timeout=12) as srv:
             srv.ehlo()
             srv.starttls()
             srv.ehlo()

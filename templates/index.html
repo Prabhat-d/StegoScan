@@ -36,7 +36,7 @@
     />
     <link
       rel="stylesheet"
-      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.2"
+      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.3"
     />
     <link
       rel="icon"
@@ -158,6 +158,10 @@ class="nav-logo"
                 <span class="option-icon">🕒</span>
                 <span class="option-text">Lifetime History</span>
               </div>
+              <div class="custom-dropdown-option" id="opt-admin" style="display:none;" onclick="selectMobileTool('admin', '🛡️', 'Admin Portal', event)">
+                <span class="option-icon">🛡️</span>
+                <span class="option-text">Admin Portal</span>
+              </div>
             </div>
           </div>
         </div>
@@ -179,6 +183,10 @@ class="nav-logo"
             <div class="tab-icon">🕒</div>
             History
             <span class="tab-count-badge" id="tab-history-count" style="display:none;">0</span>
+          </button>
+          <button class="tab-btn" id="tab-admin-btn" style="display:none;" onclick="switchTab('admin', this)">
+            <div class="tab-icon">🛡️</div>
+            Admin
           </button>
         </div>
       </div>
@@ -1653,6 +1661,79 @@ class="nav-logo"
             </div>
           </div>
         </div>
+
+        <!-- ADMIN PORTAL -->
+        <div class="panel" id="panel-admin">
+          <div class="panel-header">
+            <div class="panel-title">Admin Control Portal</div>
+            <div class="panel-desc">
+              Full platform oversight: inspect global steganography traffic, monitor cloud storage, manage user privileges, suspend accounts, or purge stale tokens.
+            </div>
+          </div>
+
+          <div class="admin-service-bar">
+            <div class="admin-service-chips" id="admin-service-chips">
+              <span class="admin-svc-chip"><span class="admin-svc-dot"></span>Checking services...</span>
+            </div>
+            <div class="admin-service-actions">
+              <button type="button" class="h-act-btn" onclick="StegoAdmin.refreshAll()">🔄 Refresh</button>
+              <button type="button" class="h-act-btn danger" onclick="StegoAdmin.cleanupStale()">🧹 Purge Stale OTPs</button>
+            </div>
+          </div>
+
+          <div class="admin-kpi-grid" id="admin-kpi-grid"></div>
+
+          <div class="admin-subtabs">
+            <button type="button" class="admin-subtab-btn active" id="admin-subtab-users" onclick="StegoAdmin.switchSection('users')">
+              👥 Registered Users &amp; Roles
+            </button>
+            <button type="button" class="admin-subtab-btn" id="admin-subtab-history" onclick="StegoAdmin.switchSection('history')">
+              🗂️ All Users' Cloud Images
+            </button>
+          </div>
+
+          <div id="admin-pane-users">
+            <div class="admin-filter-row">
+              <input
+                type="search"
+                id="admin-user-search"
+                class="history-search-input"
+                placeholder="Search users by name or email..."
+                oninput="StegoAdmin.onUserSearch(this.value)"
+                style="flex: 1 1 220px;"
+              />
+              <select id="admin-user-filter" class="admin-select" onchange="StegoAdmin.onUserRoleFilter(this.value)">
+                <option value="all">All Accounts</option>
+                <option value="admin">Admins Only</option>
+                <option value="user">Standard Users</option>
+                <option value="suspended">Suspended Only</option>
+              </select>
+            </div>
+            <div class="admin-users-list" id="admin-users-list"></div>
+          </div>
+
+          <div id="admin-pane-history" style="display: none;">
+            <div id="admin-active-user-chip" class="admin-active-user-chip" style="display: none;"></div>
+            <div class="history-toolbar">
+              <div class="history-filter-row" id="admin-hist-filters">
+                <button type="button" class="history-filter-btn active" onclick="StegoAdmin.setHistoryAction('all', this)">All</button>
+                <button type="button" class="history-filter-btn" onclick="StegoAdmin.setHistoryAction('embed', this)">🔒 Embedded</button>
+                <button type="button" class="history-filter-btn" onclick="StegoAdmin.setHistoryAction('extract', this)">🔍 Extracted</button>
+                <button type="button" class="history-filter-btn" onclick="StegoAdmin.setHistoryAction('detect', this)">📊 Detected</button>
+              </div>
+              <div class="history-tools-right">
+                <input
+                  type="search"
+                  id="admin-history-search"
+                  class="history-search-input"
+                  placeholder="Search filename, user name, email..."
+                  oninput="StegoAdmin.onHistorySearch(this.value)"
+                />
+              </div>
+            </div>
+            <div class="history-grid" id="admin-history-grid"></div>
+          </div>
+        </div>
       </main>
 
       <footer class="site-footer">
@@ -1927,8 +2008,9 @@ class="nav-logo"
     <script src="{{ url_for('static', filename='vendor/pako.min.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/client/worker_bridge.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/background.js') }}?v=6.0"></script>
-    <script src="{{ url_for('static', filename='js/ui.js') }}?v=16.0"></script>
-    <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.2"></script>
+    <script src="{{ url_for('static', filename='js/ui.js') }}?v=17.0"></script>
+    <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.3"></script>
+    <script src="{{ url_for('static', filename='js/admin.js') }}?v=1.0"></script>
     <script src="{{ url_for('static', filename='js/embed.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/extract.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/detect.js') }}?v=14.0"></script>

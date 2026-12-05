@@ -14,6 +14,7 @@ from routes.extract_routes import extract_bp
 from routes.detect_routes import detect_bp
 from routes.auth_routes import auth_bp
 from routes.history_routes import history_bp
+from routes.admin_routes import admin_bp
 
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", 100))
 
@@ -80,6 +81,7 @@ app.register_blueprint(extract_bp)
 app.register_blueprint(detect_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(history_bp)
+app.register_blueprint(admin_bp)
 
 if __name__ == '__main__':
     app.run()

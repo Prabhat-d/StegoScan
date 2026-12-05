@@ -14,7 +14,7 @@ from pymongo.errors import DuplicateKeyError
 from google.oauth2 import id_token as google_id_token
 from google.auth.transport import requests as google_auth_requests
 
-from core.db import get_db, utc_now, serialize_user
+from core.db import get_db, utc_now, serialize_user, is_root_admin_email
 from core.mailer import is_smtp_configured, send_signup_otp_email
 from core.storage import is_storage_configured
 
@@ -93,6 +93,8 @@ def get_current_user():
         if not sess:
             return None
         user = db.users.find_one({"_id": ObjectId(uid)})
+        if not user or user.get("suspended"):
+            return None
         return user
     except (BadSignature, SignatureExpired, Exception):
         return None
@@ -247,6 +249,8 @@ def verify_signup_otp():
             "name": pending.get("name", email.split("@")[0]),
             "avatar_url": "",
             "auth_provider": "local",
+            "role": "admin" if is_root_admin_email(email) else "user",
+            "suspended": False,
             "email_verified": True,
             "password_hash": pending["password_hash"],
             "created_at": now,
@@ -343,6 +347,9 @@ def login():
 
     if not check_password_hash(pw_hash, password):
         return jsonify({"error": "Invalid email or password."}), 401
+
+    if user.get("suspended") and not is_root_admin_email(email):
+        return jsonify({"error": "This account has been suspended by an administrator."}), 403
 
     db.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": utc_now()}})
     token = _issue_tab_token(user)
@@ -498,6 +505,8 @@ def google_callback():
                     "name": name,
                     "avatar_url": picture,
                     "auth_provider": "google",
+                    "role": "admin" if is_root_admin_email(email) else "user",
+                    "suspended": False,
                     "email_verified": True,
                     "google_sub": sub,
                     "password_hash": "",
@@ -517,6 +526,9 @@ def google_callback():
                 }},
             )
             user = db.users.find_one({"_id": user["_id"]})
+
+        if user.get("suspended") and not is_root_admin_email(email):
+            return redirect("/?" + urlencode({"auth_error": "This account has been suspended by an administrator."}))
 
         handoff_code = secrets.token_urlsafe(32)
         db.auth_handoffs.insert_one({
@@ -549,6 +561,8 @@ def exchange_code():
         user = db.users.find_one({"_id": ObjectId(handoff["user_id"])})
         if not user:
             return jsonify({"error": "Account not found."}), 404
+        if user.get("suspended") and not is_root_admin_email(user.get("email", "")):
+            return jsonify({"error": "This account has been suspended by an administrator."}), 403
         token = _issue_tab_token(user)
         return jsonify({"authenticated": True, "token": token, "user": serialize_user(user)}), 200
     except Exception as exc:

@@ -45,23 +45,46 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def get_admin_emails() -> set:
+    raw = os.environ.get("ADMIN_EMAILS", "")
+    return {e.strip().lower() for e in raw.split(",") if e.strip() and "@" in e}
+
+
+def is_root_admin_email(email: str) -> bool:
+    return (email or "").strip().lower() in get_admin_emails()
+
+
+def is_user_admin(doc: dict) -> bool:
+    if not doc or doc.get("suspended"):
+        return False
+    return is_root_admin_email(doc.get("email", "")) or doc.get("role") == "admin"
+
+
 def serialize_user(doc: dict) -> dict:
     """Serialize a MongoDB user document safely (never exposes password hashes)."""
     if not doc:
         return None
+    is_admin = is_user_admin(doc)
+    is_root = is_root_admin_email(doc.get("email", ""))
     return {
         "id": str(doc["_id"]),
         "email": doc.get("email", ""),
         "name": doc.get("name", ""),
         "avatar_url": doc.get("avatar_url", ""),
         "auth_provider": doc.get("auth_provider", "local"),
+        "role": "admin" if is_admin else "user",
+        "is_admin": is_admin,
+        "is_root_admin": is_root,
+        "suspended": bool(doc.get("suspended", False)),
+        "email_verified": bool(doc.get("email_verified", False)),
         "created_at": doc["created_at"].isoformat() if doc.get("created_at") else None,
+        "last_login_at": doc["last_login_at"].isoformat() if doc.get("last_login_at") else None,
     }
 
 
-def serialize_history_item(doc: dict) -> dict:
+def serialize_history_item(doc: dict, owner_info: dict = None) -> dict:
     """Serialize a MongoDB history document safely for the client."""
-    return {
+    out = {
         "id": str(doc["_id"]),
         "user_id": doc.get("user_id", ""),
         "action": doc.get("action", "detect"),
@@ -76,3 +99,7 @@ def serialize_history_item(doc: dict) -> dict:
         "details": doc.get("details", {}),
         "created_at": doc["created_at"].isoformat() if doc.get("created_at") else None,
     }
+    if owner_info:
+        out["owner_name"] = owner_info.get("name", "")
+        out["owner_email"] = owner_info.get("email", "")
+    return out

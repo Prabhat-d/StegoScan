@@ -201,7 +201,8 @@ function switchTab(name, btn) {
     embed: { icon: "🔒", label: "Embed Secret Message" },
     extract: { icon: "🔍", label: "Extract Secret Payload" },
     detect: { icon: "📊", label: "Detect Steganography" },
-    history: { icon: "🕒", label: "Lifetime History" }
+    history: { icon: "🕒", label: "Lifetime History" },
+    admin: { icon: "🛡️", label: "Admin Portal" }
   };
   if (labels[name]) {
     const iconEl = document.getElementById("mobile-dropdown-selected-icon");
@@ -216,6 +217,9 @@ function switchTab(name, btn) {
 
   if (name === "history" && window.StegoHistory && typeof window.StegoHistory.onTabOpened === "function") {
     window.StegoHistory.onTabOpened();
+  }
+  if (name === "admin" && window.StegoAdmin && typeof window.StegoAdmin.onTabOpened === "function") {
+    window.StegoAdmin.onTabOpened();
   }
 }
 
