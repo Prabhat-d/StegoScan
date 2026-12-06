@@ -36,7 +36,7 @@
     />
     <link
       rel="stylesheet"
-      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.3"
+      href="{{ url_for('static', filename='css/auth-history.css') }}?v=1.4"
     />
     <link
       rel="icon"
@@ -2002,6 +2002,25 @@ class="nav-logo"
       </div>
     </div>
 
+    <!-- 8. Custom In-App Confirmation Modal -->
+    <div id="stego-confirm-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="stego-confirm-title">
+      <div class="modal-card stego-confirm-card">
+        <div class="modal-header" style="margin-bottom: 12px; padding-bottom: 12px;">
+          <div class="modal-title" id="stego-confirm-title">🛡️ Confirm Action</div>
+          <button type="button" class="modal-close" id="stego-confirm-close-x" aria-label="Close">✕</button>
+        </div>
+        <div class="stego-confirm-body">
+          <div class="stego-confirm-icon" id="stego-confirm-icon">⚠️</div>
+          <p class="stego-confirm-msg" id="stego-confirm-msg">Are you sure you want to proceed?</p>
+          <p class="stego-confirm-sub" id="stego-confirm-sub" style="display:none;"></p>
+        </div>
+        <div class="stego-confirm-actions">
+          <button type="button" class="h-act-btn" id="stego-confirm-cancel">Cancel</button>
+          <button type="button" class="h-act-btn primary" id="stego-confirm-ok">Confirm</button>
+        </div>
+      </div>
+    </div>
+
     <div id="toast"></div>
 
     <!-- Scripts (split by feature — see /js). Client-side Option C runs all PNG/Crypto/Forensics in Web Worker. -->
@@ -2010,7 +2029,7 @@ class="nav-logo"
     <script src="{{ url_for('static', filename='js/background.js') }}?v=6.0"></script>
     <script src="{{ url_for('static', filename='js/ui.js') }}?v=17.0"></script>
     <script src="{{ url_for('static', filename='js/auth_history.js') }}?v=1.3"></script>
-    <script src="{{ url_for('static', filename='js/admin.js') }}?v=1.0"></script>
+    <script src="{{ url_for('static', filename='js/admin.js') }}?v=1.1"></script>
     <script src="{{ url_for('static', filename='js/embed.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/extract.js') }}?v=10.0"></script>
     <script src="{{ url_for('static', filename='js/detect.js') }}?v=14.0"></script>

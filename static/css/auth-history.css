@@ -933,3 +933,94 @@
     width: 100%;
   }
 }
+
+/* ── CUSTOM IN-APP CONFIRMATION DIALOG ── */
+.stego-confirm-card {
+  max-width: 420px !important;
+  padding: 20px 22px !important;
+}
+
+.stego-confirm-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.stego-confirm-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: rgba(123, 94, 167, 0.2);
+  border: 1px solid rgba(123, 94, 167, 0.45);
+}
+
+.stego-confirm-icon.danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.stego-confirm-msg {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #f8fafc;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.stego-confirm-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text2);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  width: 100%;
+  word-break: break-all;
+}
+
+.stego-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stego-confirm-actions .h-act-btn {
+  flex: 1 1 120px;
+  min-height: 40px;
+  font-size: 13px;
+}
+
+.stego-confirm-actions .h-act-btn.danger {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.8), rgba(185, 28, 28, 0.65));
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fff;
+}
+
+.stego-confirm-actions .h-act-btn.danger:hover {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.95), rgba(185, 28, 28, 0.85));
+}
+
+@media (max-width: 600px) {
+  .stego-confirm-card {
+    padding: 18px 16px !important;
+    margin: 12px;
+  }
+  .stego-confirm-actions {
+    flex-direction: column-reverse;
+  }
+  .stego-confirm-actions .h-act-btn {
+    flex: 0 0 auto;
+    width: 100% !important;
+    min-height: 42px;
+  }
+}

@@ -11,6 +11,86 @@
   let _histQuery = "";
   let _usersTimer = null;
   let _histTimer = null;
+  let _pendingConfirmFinish = null;
+
+  function _confirmDialog(opts) {
+    const o = opts || {};
+    const modal = document.getElementById("stego-confirm-modal");
+    const titleEl = document.getElementById("stego-confirm-title");
+    const iconEl = document.getElementById("stego-confirm-icon");
+    const msgEl = document.getElementById("stego-confirm-msg");
+    const subEl = document.getElementById("stego-confirm-sub");
+    const okBtn = document.getElementById("stego-confirm-ok");
+    const cancelBtn = document.getElementById("stego-confirm-cancel");
+    const closeX = document.getElementById("stego-confirm-close-x");
+
+    if (!modal || !okBtn || !cancelBtn) {
+      return Promise.resolve(false);
+    }
+
+    if (typeof _pendingConfirmFinish === "function") {
+      _pendingConfirmFinish(false);
+    }
+
+    if (titleEl) titleEl.textContent = o.title || "🛡️ Confirm Action";
+    if (iconEl) {
+      iconEl.textContent = o.icon || (o.danger ? "⚠️" : "🛡️");
+      iconEl.classList.toggle("danger", !!o.danger);
+    }
+    if (msgEl) msgEl.textContent = o.message || "Are you sure you want to proceed?";
+    if (subEl) {
+      if (o.detail) {
+        subEl.textContent = o.detail;
+        subEl.style.display = "block";
+      } else {
+        subEl.textContent = "";
+        subEl.style.display = "none";
+      }
+    }
+    okBtn.textContent = o.confirmText || "Confirm";
+    okBtn.classList.remove("primary", "danger");
+    okBtn.classList.add(o.danger ? "danger" : "primary");
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        _pendingConfirmFinish = null;
+        document.removeEventListener("keydown", onKeyDown);
+        modal.removeEventListener("click", onBackdropClick);
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        if (closeX) closeX.removeEventListener("click", onCancel);
+        if (typeof root.closeModal === "function") root.closeModal("stego-confirm-modal");
+        else modal.classList.remove("active");
+        resolve(!!result);
+      };
+
+      const onOk = () => finish(true);
+      const onCancel = () => finish(false);
+      const onBackdropClick = (e) => {
+        if (e.target === modal) finish(false);
+      };
+      const onKeyDown = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      };
+
+      _pendingConfirmFinish = finish;
+      document.addEventListener("keydown", onKeyDown);
+      modal.addEventListener("click", onBackdropClick);
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      if (closeX) closeX.addEventListener("click", onCancel);
+
+      if (typeof root.openModal === "function") root.openModal("stego-confirm-modal");
+      else modal.classList.add("active");
+      requestAnimationFrame(() => cancelBtn.focus());
+    });
+  }
 
   function _esc(s) {
     return String(s || "")
@@ -414,8 +494,18 @@
   }
 
   async function toggleRole(uid, newRole, email) {
-    const label = newRole === "admin" ? "promote to Admin" : "demote to Standard User";
-    if (!root.confirm(`Confirm ${label} for ${email || uid}?`)) return;
+    const promoting = newRole === "admin";
+    const ok = await _confirmDialog({
+      title: promoting ? "⬆️ Promote to Admin" : "⬇️ Demote to Standard User",
+      icon: promoting ? "⭐" : "👤",
+      message: promoting
+        ? "Grant full Admin Portal access to this account?"
+        : "Remove Admin privileges and revert this account to Standard User?",
+      detail: email || uid,
+      confirmText: promoting ? "Make Admin" : "Demote User",
+      danger: !promoting,
+    });
+    if (!ok) return;
     try {
       await _api(`/api/admin/users/${encodeURIComponent(uid)}/role`, {
         method: "PATCH",
@@ -430,8 +520,17 @@
   }
 
   async function toggleSuspend(uid, suspendFlag, email) {
-    const verb = suspendFlag ? "suspend (and revoke active sessions)" : "reactivate";
-    if (!root.confirm(`Are you sure you want to ${verb} ${email || uid}?`)) return;
+    const ok = await _confirmDialog({
+      title: suspendFlag ? "🚫 Suspend Account" : "✅ Reactivate Account",
+      icon: suspendFlag ? "🚫" : "✅",
+      message: suspendFlag
+        ? "Suspend this account and immediately revoke all of its active browser sessions?"
+        : "Restore login and StegoScan access for this suspended account?",
+      detail: email || uid,
+      confirmText: suspendFlag ? "Suspend Account" : "Activate Account",
+      danger: !!suspendFlag,
+    });
+    if (!ok) return;
     try {
       await _api(`/api/admin/users/${encodeURIComponent(uid)}/status`, {
         method: "PATCH",
@@ -446,7 +545,15 @@
   }
 
   async function revokeSessions(uid, email) {
-    if (!root.confirm(`Force sign-out all active browser tabs for ${email || uid}?`)) return;
+    const ok = await _confirmDialog({
+      title: "🔌 Revoke Active Sessions",
+      icon: "🔌",
+      message: "Force sign-out all open browser tabs currently logged into this account?",
+      detail: email || uid,
+      confirmText: "Revoke All Tabs",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await _api(`/api/admin/users/${encodeURIComponent(uid)}/revoke-sessions`, {
         method: "POST",
@@ -459,13 +566,16 @@
   }
 
   async function deleteUser(uid, email) {
-    if (
-      !root.confirm(
-        `PERMANENT DELETE: Delete ${email || uid}, ALL their cloud history items, Supabase files, and sessions? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
+    const ok = await _confirmDialog({
+      title: "🗑 Permanent User Deletion",
+      icon: "🗑️",
+      message:
+        "Permanently delete this user, all of their lifetime history records, Supabase cloud files, and active sessions? This cannot be undone.",
+      detail: email || uid,
+      confirmText: "Delete Permanently",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await _api(`/api/admin/users/${encodeURIComponent(uid)}`, {
         method: "DELETE",
@@ -514,7 +624,14 @@
   }
 
   async function deleteHistory(itemId) {
-    if (!root.confirm("Delete this cloud history entry and its stored image from Supabase?")) return;
+    const ok = await _confirmDialog({
+      title: "🗑 Delete Cloud History Entry",
+      icon: "🗑️",
+      message: "Delete this operation record and its stored image from Supabase Cloud Storage?",
+      confirmText: "Delete Entry",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await _api(`/api/admin/history/${encodeURIComponent(itemId)}`, {
         method: "DELETE",
@@ -527,9 +644,14 @@
   }
 
   async function cleanupStale() {
-    if (!root.confirm("Purge all expired/pending sign-up OTPs and one-time auth handoffs from MongoDB?")) {
-      return;
-    }
+    const ok = await _confirmDialog({
+      title: "🧹 Purge Stale Tokens",
+      icon: "🧹",
+      message: "Remove all unverified pending sign-up OTPs and one-time OAuth handoff records from MongoDB?",
+      confirmText: "Purge Stale Records",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       const res = await _api("/api/admin/cleanup", { method: "POST" });
       _notify(
